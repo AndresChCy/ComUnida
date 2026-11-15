@@ -1,7 +1,42 @@
-import React from 'react';
-import { Search, MapPin, Plus, Users, ShoppingBag, ArrowRight } from 'lucide-react';
+import React, { useState } from 'react';
+import { Search, MapPin, Plus, ShoppingBag } from 'lucide-react';
+
+const COMUNIDADES_INICIALES = [
+  {
+    id: 'chiguayante',
+    nombre: 'Comunidad Chiguayante',
+    categoria: 'Alimentación',
+    descripcion:
+      'Juntamos pedidos comunitarios para comprar abarrotes al por mayor y reducir el precio por unidad.',
+    imagen: 'https://images.genius.com/c9f25f2335e20a85ef1a2e1d0025a9c1.1000x1000x1.png',
+  },
+  {
+    id: 'penco',
+    nombre: 'Comunidad Penco',
+    categoria: 'Hogar',
+    descripcion:
+      'Juntamos pedidos comunitarios para comprar abarrotes al por mayor y reducir el precio por unidad.',
+    imagen: 'https://images.genius.com/c9f25f2335e20a85ef1a2e1d0025a9c1.1000x1000x1.png',
+  },
+];
 
 export default function Descubrir({ onIrAOrden }) {
+  const [busqueda, setBusqueda] = useState('');
+  const [filtroActivo, setFiltroActivo] = useState('Cerca de ti');
+
+  const filtros = ['Cerca de ti', 'Alimentación', 'Hogar'];
+
+  const comunidadesFiltradas = COMUNIDADES_INICIALES.filter((comunidad) => {
+    const coincideTexto =
+      comunidad.nombre.toLowerCase().includes(busqueda.toLowerCase()) ||
+      comunidad.descripcion.toLowerCase().includes(busqueda.toLowerCase());
+
+    const coincideCategoria =
+      filtroActivo === 'Cerca de ti' || comunidad.categoria === filtroActivo;
+
+    return coincideTexto && coincideCategoria;
+  });
+
   return (
     <div className="space-y-8">
       {/* Banner Principal / Hero */}
@@ -19,7 +54,8 @@ export default function Descubrir({ onIrAOrden }) {
         </div>
 
         <button
-          onClick={onIrAOrden}
+          type="button"
+          onClick={() => onIrAOrden('Comunidad Chiguayante')}
           className="w-full md:w-auto bg-[#2D5A43] hover:bg-[#234734] text-white text-sm font-semibold px-6 py-3.5 rounded-full flex items-center justify-center gap-2 shadow-sm transition-all whitespace-nowrap cursor-pointer"
         >
           <Plus className="w-4 h-4" /> Crear un pedido comunitario
@@ -42,6 +78,8 @@ export default function Descubrir({ onIrAOrden }) {
           <div className="relative flex-1">
             <input
               type="text"
+              value={busqueda}
+              onChange={(e) => setBusqueda(e.target.value)}
               placeholder="Buscar comunidad o producto..."
               className="w-full bg-stone-50 border border-stone-200 rounded-xl py-3 pl-4 pr-10 text-sm focus:outline-none focus:ring-2 focus:ring-[#2D5A43] focus:bg-white transition-all"
             />
@@ -49,15 +87,20 @@ export default function Descubrir({ onIrAOrden }) {
           </div>
 
           <div className="flex gap-2 overflow-x-auto pb-1 md:pb-0">
-            <button className="bg-[#2D5A43] text-white text-xs px-4 py-2.5 rounded-xl font-medium whitespace-nowrap">
-              Cerca de ti
-            </button>
-            <button className="bg-stone-50 hover:bg-stone-100 border border-stone-200 text-stone-600 text-xs px-4 py-2.5 rounded-xl whitespace-nowrap transition-colors">
-              Alimentación
-            </button>
-            <button className="bg-stone-50 hover:bg-stone-100 border border-stone-200 text-stone-600 text-xs px-4 py-2.5 rounded-xl whitespace-nowrap transition-colors">
-              Hogar
-            </button>
+            {filtros.map((filtro) => (
+              <button
+                key={filtro}
+                type="button"
+                onClick={() => setFiltroActivo(filtro)}
+                className={`text-xs px-4 py-2.5 rounded-xl font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                  filtroActivo === filtro
+                    ? 'bg-[#2D5A43] text-white'
+                    : 'bg-stone-50 hover:bg-stone-100 border border-stone-200 text-stone-600'
+                }`}
+              >
+                {filtro}
+              </button>
+            ))}
           </div>
         </div>
       </div>
@@ -67,63 +110,42 @@ export default function Descubrir({ onIrAOrden }) {
         <h2 className="font-serif font-bold text-xl text-stone-900">Comunidades disponibles</h2>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {/* Comunidad 1*/}
-          <div className="bg-white rounded-2xl overflow-hidden border border-stone-200/80 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between">
-            <div>
-              <div className="relative h-44 bg-stone-200">
-                <img
-                  src="https://images.genius.com/c9f25f2335e20a85ef1a2e1d0025a9c1.1000x1000x1.png"
-                  alt="Comunidad La Alameda"
-                  className="w-full h-full object-cover"
-                />
+          {comunidadesFiltradas.map((comunidad) => (
+            <div
+              key={comunidad.id}
+              className="bg-white rounded-2xl overflow-hidden border border-stone-200/80 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between"
+            >
+              <div>
+                <div className="relative h-44 bg-stone-200">
+                  <img
+                    src={comunidad.imagen}
+                    alt={comunidad.nombre}
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+
+                <div className="p-5 space-y-2">
+                  <h3 className="font-serif font-bold text-xl text-stone-900">
+                    {comunidad.nombre}
+                  </h3>
+                  <p className="text-xs text-stone-600 leading-relaxed pt-1">
+                    {comunidad.descripcion}
+                  </p>
+                </div>
               </div>
 
-              <div className="p-5 space-y-2">
-                <h3 className="font-serif font-bold text-xl text-stone-900">Comunidad Chiguayante</h3>
-                <p className="text-xs text-stone-600 leading-relaxed pt-1">
-                  Juntamos pedidos comunitarios para comprar abarrotes al por mayor y reducir el precio por unidad.
-                </p>
+              <div className="p-5 pt-0">
+                <button
+                  type="button"
+                  onClick={() => onIrAOrden(comunidad.nombre)}
+                  className="w-full bg-[#2D5A43] hover:bg-[#234734] text-white text-xs font-semibold py-3 rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <ShoppingBag className="w-4 h-4" />
+                  Unirme a la comunidad / Ver pedidos
+                </button>
               </div>
             </div>
-
-            <div className="p-5 pt-0">
-              <button
-                className="w-full bg-[#2D5A43] hover:bg-[#234734] text-white text-xs font-semibold py-3 rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
-              >
-                <ShoppingBag className="w-4 h-4" />
-                Unirme a la comunidad / Ver pedidos
-              </button>
-            </div>
-          </div>
-
-          {/* Comunidad 2: Patio de Olavide */}
-          <div className="bg-white rounded-2xl overflow-hidden border border-stone-200/80 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between">
-            <div>
-              <div className="relative h-44 bg-stone-200">
-                <img
-                  src="https://images.genius.com/c9f25f2335e20a85ef1a2e1d0025a9c1.1000x1000x1.png"
-                  alt="Comunidad La Alameda"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-
-              <div className="p-5 space-y-2">
-                <h3 className="font-serif font-bold text-xl text-stone-900">Comunidad Penco</h3>
-                <p className="text-xs text-stone-600 leading-relaxed pt-1">
-                  Juntamos pedidos comunitarios para comprar abarrotes al por mayor y reducir el precio por unidad.
-                </p>
-              </div>
-            </div>
-
-            <div className="p-5 pt-0">
-              <button
-                className="w-full bg-[#2D5A43] hover:bg-[#234734] text-white text-xs font-semibold py-3 rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
-              >
-                <ShoppingBag className="w-4 h-4" />
-                Unirme a la comunidad / Ver pedidos
-              </button>
-            </div>
-          </div>
+          ))}
 
           {/* Opción para crear comunidad */}
           <div className="bg-[#E1EFE6]/50 rounded-2xl border-2 border-dashed border-[#2D5A43]/30 p-6 flex flex-col items-center justify-center text-center space-y-3 min-h-[250px]">
@@ -136,7 +158,11 @@ export default function Descubrir({ onIrAOrden }) {
                 Crea un nuevo grupo para coordinar compras con tus vecinos de edificio o barrio.
               </p>
             </div>
-            <button className="text-xs bg-white border border-stone-200 hover:border-[#2D5A43] text-[#2D5A43] font-bold px-4 py-2.5 rounded-xl shadow-sm transition-all cursor-pointer">
+            <button
+              type="button"
+              onClick={() => onIrAOrden('Nueva Comunidad')}
+              className="text-xs bg-white border border-stone-200 hover:border-[#2D5A43] text-[#2D5A43] font-bold px-4 py-2.5 rounded-xl shadow-sm transition-all cursor-pointer"
+            >
               + Crear nueva comunidad
             </button>
           </div>
