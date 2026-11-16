@@ -1,9 +1,16 @@
 import React, { useState } from 'react';
 import Descubrir from './pantallas/1Descubrir';
+import Comunidad from './pantallas/3Comunidad';
 import Orden from './pantallas/4Orden';
 
 export default function App() {
   const [pantallaActual, setPantallaActual] = useState('descubrir');
+  const [comunidadSeleccionada, setComunidadSeleccionada] = useState(null);
+
+  const irADescubrir = () => {
+    setComunidadSeleccionada(null);
+    setPantallaActual('descubrir');
+  };
 
   return (
     <div className="min-h-screen bg-[#F7F5F0] text-stone-800 flex flex-col font-sans">
@@ -11,7 +18,7 @@ export default function App() {
       <header className="bg-white border-b border-stone-200 sticky top-0 z-50">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
           <div
-            onClick={() => setPantallaActual('descubrir')}
+            onClick={irADescubrir}
             className="flex items-center gap-2 cursor-pointer"
           >
             <div className="w-9 h-9 rounded-xl bg-[#2D5A43] text-white font-serif font-bold text-lg flex items-center justify-center shadow-sm">
@@ -35,10 +42,29 @@ export default function App() {
 
       {/* Contenido Principal */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
-        {pantallaActual === 'descubrir' ? (
-          <Descubrir onIrAOrden={() => setPantallaActual('orden')} />
-        ) : (
-          <Orden onVolver={() => setPantallaActual('descubrir')} />
+        {pantallaActual === 'descubrir' && (
+          <Descubrir
+            onIrAOrden={() => setPantallaActual('orden')}
+            onVerComunidad={(comunidad) => {
+              setComunidadSeleccionada(comunidad);
+              setPantallaActual('comunidad');
+            }}
+          />
+        )}
+        {pantallaActual === 'comunidad' && (
+          <Comunidad
+            key={comunidadSeleccionada?.id}
+            comunidad={comunidadSeleccionada}
+            onVolver={irADescubrir}
+            onCrearCompra={() => setPantallaActual('orden')}
+          />
+        )}
+        {pantallaActual === 'orden' && (
+          <Orden
+            onVolver={() =>
+              comunidadSeleccionada ? setPantallaActual('comunidad') : irADescubrir()
+            }
+          />
         )}
       </main>
     </div>

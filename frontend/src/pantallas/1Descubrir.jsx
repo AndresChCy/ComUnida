@@ -20,7 +20,7 @@ const COMUNIDADES_INICIALES = [
   },
 ];
 
-export default function Descubrir({ onIrAOrden }) {
+export default function Descubrir({ onIrAOrden, onVerComunidad }) {
   const [busqueda, setBusqueda] = useState('');
   const [filtroActivo, setFiltroActivo] = useState('Cerca de ti');
 
@@ -137,7 +137,7 @@ export default function Descubrir({ onIrAOrden }) {
               <div className="p-5 pt-0">
                 <button
                   type="button"
-                  onClick={() => onIrAOrden(comunidad.nombre)}
+                  onClick={() => onVerComunidad(comunidad)}
                   className="w-full bg-[#2D5A43] hover:bg-[#234734] text-white text-xs font-semibold py-3 rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   <ShoppingBag className="w-4 h-4" />
