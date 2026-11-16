@@ -2,10 +2,12 @@ import React, { useState } from 'react';
 import Descubrir from './pantallas/1Descubrir';
 import Comunidad from './pantallas/3Comunidad';
 import Orden from './pantallas/4Orden';
+import Compra from './pantallas/5Compra';
 
 export default function App() {
   const [pantallaActual, setPantallaActual] = useState('descubrir');
   const [comunidadSeleccionada, setComunidadSeleccionada] = useState(null);
+  const [compraSeleccionada, setCompraSeleccionada] = useState(null);
 
   const irADescubrir = () => {
     setComunidadSeleccionada(null);
@@ -57,6 +59,18 @@ export default function App() {
             comunidad={comunidadSeleccionada}
             onVolver={irADescubrir}
             onCrearCompra={() => setPantallaActual('orden')}
+            onVerCompra={(compra) => {
+              setCompraSeleccionada(compra);
+              setPantallaActual('compra');
+            }}
+          />
+        )}
+        {pantallaActual === 'compra' && (
+          <Compra
+            key={compraSeleccionada?.id}
+            compra={compraSeleccionada}
+            comunidad={comunidadSeleccionada}
+            onVolver={() => setPantallaActual('comunidad')}
           />
         )}
         {pantallaActual === 'orden' && (
