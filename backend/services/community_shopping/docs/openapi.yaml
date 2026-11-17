@@ -1,0 +1,632 @@
+openapi: 3.1.0
+
+info:
+  title: Community Shopping API
+  version: 0.1.0
+  description: |
+    Contrato que la API de Community Shopping DEBE cumplir. Es la fuente de
+    verdad: cualquier cambio en la API se hace primero aquí y después en el
+    código. `tests/test_contract.py` falla si el código se desvía de este archivo.
+
+    Las reglas que no caben en OpenAPI (formatos, compatibilidad, errores,
+    pendientes) están en `CONTRACT.md`.
+
+    Una operación o esquema marcado con `x-implementation-status: pending`
+    forma parte del contrato pero aún no está implementado (el test lo admite
+    presente o ausente). Hoy no hay ninguno.
+
+    Convenciones comunes:
+    * Todos los cuerpos son `application/json`; todos los ids son UUID.
+    * Los errores de negocio responden `{"detail": "<mensaje>"}` (`ErrorResponse`).
+      El texto es informativo: los clientes no deben depender de él.
+    * Un `422` puede tener dos formas: `HTTPValidationError` (el cuerpo no
+      cumple el esquema) o `ErrorResponse` (cumple el esquema pero incumple una
+      regla de negocio).
+    * Un `501` indica que la integración con el servicio Users aún no está
+      implementada; desaparecerá cuando lo esté.
+    * Todavía no hay autenticación: los ids de usuario (`created_by`, `user_id`)
+      los envía el cliente y no están verificados.
+
+servers:
+  - url: http://localhost:8000
+    description: Desarrollo local (Docker Compose)
+
+tags:
+  - name: System
+  - name: Communities
+  - name: Orders
+
+paths:
+  /:
+    get:
+      tags: [System]
+      operationId: root
+      summary: Estado del servicio
+      responses:
+        "200":
+          description: El servicio está funcionando
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message: {type: string}
+
+  /health:
+    get:
+      tags: [System]
+      operationId: health
+      summary: Chequeo de salud
+      responses:
+        "200":
+          description: Servicio saludable
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, const: ok}
+
+  # ------------------------------------------------------------ Communities
+  /api/v1/communities/:
+    get:
+      tags: [Communities]
+      operationId: list_communities
+      summary: Listar las comunidades activas
+      description: Devuelve solo comunidades con `is_active = true`. Sin paginación.
+      responses:
+        "200":
+          description: Lista de comunidades (puede ser vacía)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/CommunityResponse"}
+    post:
+      tags: [Communities]
+      operationId: create_community
+      summary: Crear una comunidad
+      description: |
+        Crea la comunidad y registra al creador como miembro ACTIVE con rol
+        ADMIN, en una sola transacción. `created_by` debe ser un usuario activo
+        del servicio Users (404 si no). `name` y `location` se recortan y no
+        pueden quedar vacíos; `location` es la dirección de la comunidad.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CommunityCreate"}
+      responses:
+        "201":
+          description: Comunidad creada
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CommunityResponse"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "501": {$ref: "#/components/responses/NotImplementedYet"}
+
+  /api/v1/communities/{community_id}:
+    get:
+      tags: [Communities]
+      operationId: get_community
+      summary: Obtener una comunidad
+      description: Una comunidad inactiva se trata como inexistente (404).
+      parameters:
+        - $ref: "#/components/parameters/CommunityId"
+      responses:
+        "200":
+          description: La comunidad
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CommunityResponse"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+
+  /api/v1/communities/{community_id}/members:
+    get:
+      tags: [Communities]
+      operationId: list_members
+      summary: Listar los miembros de una comunidad
+      description: |
+        Todas las membresías de la comunidad, sea cual sea su estado, por
+        `joined_at` ascendente. 404 si la comunidad no existe.
+      parameters:
+        - $ref: "#/components/parameters/CommunityId"
+      responses:
+        "200":
+          description: Miembros de la comunidad
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/MemberResponse"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+    post:
+      tags: [Communities]
+      operationId: add_member
+      summary: Incorporar un miembro
+      description: |
+        Orden de validación: comunidad (404), `acting_user_id` es ADMIN activo
+        de la comunidad (403), el usuario existe y está activo en Users (404),
+        el usuario no tiene ya una membresía en esa comunidad, en cualquier
+        estado (409). Un usuario nunca puede tener dos membresías en la misma
+        comunidad (restricción única en la base de datos).
+      parameters:
+        - $ref: "#/components/parameters/CommunityId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/MemberCreate"}
+      responses:
+        "201":
+          description: Miembro incorporado
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/MemberResponse"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "501": {$ref: "#/components/responses/NotImplementedYet"}
+
+  /api/v1/users/{user_id}/communities:
+    get:
+      tags: [Communities]
+      operationId: list_user_communities
+      summary: Listar las comunidades de un usuario
+      description: |
+        Comunidades activas donde el usuario es miembro ACTIVE, ordenadas por
+        nombre. 404 si el usuario no existe o está inactivo en Users. La ruta
+        cuelga de `/users` pero la atiende este servicio (Communities); el
+        enrutamiento entre servicios debe respetarlo.
+      parameters:
+        - $ref: "#/components/parameters/UserId"
+      responses:
+        "200":
+          description: Comunidades del usuario
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/CommunityResponse"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "501": {$ref: "#/components/responses/NotImplementedYet"}
+
+  # ----------------------------------------------------------------- Orders
+  /api/v1/orders:
+    post:
+      tags: [Orders]
+      operationId: create_order
+      summary: Crear un pedido grupal
+      description: |
+        Validaciones, en este orden:
+        1. `created_by` es un usuario activo en Users, si no 404.
+        2. `community_id` existe y está activa, si no 404.
+        3. `created_by` es miembro activo de la comunidad, si no 403.
+        4. `closing_at`, si viene, es futura, si no 422 (`ErrorResponse`).
+
+        El pedido nace en estado `OPEN`. El creador NO queda inscrito como
+        participante automáticamente.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/OrderCreate"}
+      responses:
+        "201":
+          description: Pedido creado
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/OrderResponse"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "501": {$ref: "#/components/responses/NotImplementedYet"}
+
+  /api/v1/orders/{order_id}:
+    get:
+      tags: [Orders]
+      operationId: get_order
+      summary: Obtener un pedido
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      responses:
+        "200":
+          description: El pedido
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/OrderResponse"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+
+  /api/v1/orders/{order_id}/status:
+    patch:
+      tags: [Orders]
+      operationId: change_order_status
+      summary: Cambiar el estado de un pedido
+      description: |
+        Solo el creador del pedido o un ADMIN de su comunidad puede cambiar el
+        estado (403). Transiciones permitidas; cualquier otra es 409:
+
+        | Desde | Hacia permitido |
+        |---|---|
+        | `OPEN` | `CLOSED`, `CANCELLED` |
+        | `CLOSED` | `COMPLETED`, `CANCELLED` |
+        | `COMPLETED` | (ninguna, estado final) |
+        | `CANCELLED` | (ninguna, estado final) |
+
+        Orden de validación: pedido (404), usuario activo (404), permiso (403),
+        transición (409).
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/OrderStatusUpdate"}
+      responses:
+        "200":
+          description: Pedido con su nuevo estado
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/OrderResponse"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "501": {$ref: "#/components/responses/NotImplementedYet"}
+
+  /api/v1/communities/{community_id}/orders:
+    get:
+      tags: [Orders]
+      operationId: list_community_orders
+      summary: Listar los pedidos de una comunidad
+      description: Del más reciente al más antiguo. Sin paginación. 404 si la comunidad no existe.
+      parameters:
+        - $ref: "#/components/parameters/CommunityId"
+      responses:
+        "200":
+          description: Pedidos de la comunidad (puede ser vacía)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/OrderResponse"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+
+  /api/v1/orders/{order_id}/participants:
+    get:
+      tags: [Orders]
+      operationId: list_participants
+      summary: Listar los participantes de un pedido
+      description: |
+        Incluye a quienes se retiraron (`status = WITHDRAWN`), como historial.
+        Ordenados por `joined_at` ascendente.
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      responses:
+        "200":
+          description: Participantes del pedido
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/ParticipantResponse"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+    post:
+      tags: [Orders]
+      operationId: join_order
+      summary: Participar en un pedido
+      description: |
+        Validaciones: pedido (404), usuario activo en Users (404), miembro de la
+        comunidad del pedido (403). Luego, ya con el pedido bloqueado para
+        serializar participaciones simultáneas, todas con 409:
+        1. El pedido debe estar abierto: estado `OPEN` y `closing_at` no vencida.
+        2. El usuario no puede tener ya una participación `ACTIVE`.
+        3. **Regla de la meta:** la suma de `quantity` de los participantes
+           `ACTIVE` más la solicitada no puede superar `goal_amount`. Igualarla
+           sí está permitido.
+
+        Quien se retiró (`WITHDRAWN`) y vuelve a participar reutiliza su misma
+        fila: el `id` se conserva, pasa a `ACTIVE` con la nueva `quantity` y se
+        reinicia `joined_at`. Se valida de nuevo contra la meta.
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ParticipantCreate"}
+      responses:
+        "201":
+          description: Participación registrada
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ParticipantResponse"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "501": {$ref: "#/components/responses/NotImplementedYet"}
+
+  /api/v1/orders/{order_id}/participants/{user_id}:
+    delete:
+      tags: [Orders]
+      operationId: leave_order
+      summary: Retirarse de un pedido
+      description: |
+        El participante pasa a `WITHDRAWN` (la fila se conserva) y su cantidad
+        deja de contar para la meta. Solo es posible mientras el pedido esté
+        abierto. `user_id` es el usuario que se retira.
+
+        Errores: pedido o participación inexistente (404); ya se había retirado
+        o el pedido está cerrado (409).
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+        - $ref: "#/components/parameters/UserId"
+      responses:
+        "200":
+          description: Participación con estado `WITHDRAWN`
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ParticipantResponse"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+
+components:
+  parameters:
+    CommunityId:
+      name: community_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    OrderId:
+      name: order_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    UserId:
+      name: user_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+
+  responses:
+    Forbidden:
+      description: El usuario no tiene permiso para esta operación
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+    NotFound:
+      description: El recurso no existe
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+    Conflict:
+      description: La operación choca con el estado actual del recurso
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+    Unprocessable:
+      description: |
+        Datos inválidos. `HTTPValidationError` si el cuerpo o los parámetros no
+        cumplen el esquema; `ErrorResponse` si incumplen una regla de negocio.
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - $ref: "#/components/schemas/HTTPValidationError"
+              - $ref: "#/components/schemas/ErrorResponse"
+    NotImplementedYet:
+      description: |
+        La integración con el servicio Users aún no está implementada, y esta
+        operación necesita validar usuarios. Temporal.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+
+  schemas:
+    # --- Enumeraciones -------------------------------------------------------
+    UnitOfMeasure:
+      type: string
+      enum: [UNIT, KG, G, L, ML]
+    OrderStatus:
+      type: string
+      enum: [OPEN, CLOSED, COMPLETED, CANCELLED]
+    ParticipantStatus:
+      type: string
+      enum: [ACTIVE, WITHDRAWN]
+    CommunityRole:
+      type: string
+      enum: [ADMIN, MEMBER]
+    MembershipStatus:
+      type: string
+      enum: [ACTIVE, PENDING, REMOVED]
+
+    # --- Valores reutilizables ----------------------------------------------
+    AmountInput:
+      description: |
+        Cantidad positiva con hasta 9 dígitos enteros y 3 decimales. Se acepta
+        como número o como texto decimal ("2.5"). Debe ser mayor que 0.
+      anyOf:
+        - type: number
+          exclusiveMinimum: 0
+        - type: string
+          pattern: '^\d{1,9}(\.\d{1,3})?$'
+    AmountOutput:
+      description: Cantidad como texto con 3 decimales, p. ej. "10.000".
+      type: string
+      pattern: '^\d{1,9}\.\d{3}$'
+
+    # --- Communities ----------------------------------------------------------
+    CommunityResponse:
+      type: object
+      required:
+        - id
+        - name
+        - description
+        - location
+        - is_active
+        - created_at
+        - created_by
+        - updated_at
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        description: {type: [string, "null"]}
+        location: {type: string, description: Dirección de la comunidad.}
+        is_active: {type: boolean}
+        created_at:
+          type: string
+          format: date-time
+          description: UTC. Se emite SIN designador de zona horaria (limitación actual).
+        created_by:
+          type: [string, "null"]
+          format: uuid
+          description: Usuario creador. Nulo en las comunidades sembradas (sin creador).
+        updated_at: {type: string, format: date-time}
+    CommunityCreate:
+      type: object
+      required: [name, location, created_by]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 100}
+        description: {type: [string, "null"], maxLength: 2000}
+        location: {type: string, minLength: 1, maxLength: 150}
+        created_by: {type: string, format: uuid}
+    MemberCreate:
+      type: object
+      required: [user_id, acting_user_id]
+      properties:
+        user_id: {type: string, format: uuid}
+        acting_user_id:
+          type: string
+          format: uuid
+          description: Quien invita. Debe ser ADMIN activo de la comunidad.
+        role:
+          $ref: "#/components/schemas/CommunityRole"
+          default: MEMBER
+    MemberResponse:
+      type: object
+      required: [id, user_id, community_id, role, status, joined_at]
+      properties:
+        id: {type: string, format: uuid}
+        user_id: {type: string, format: uuid}
+        community_id: {type: string, format: uuid}
+        role: {$ref: "#/components/schemas/CommunityRole"}
+        status: {$ref: "#/components/schemas/MembershipStatus"}
+        joined_at: {type: string, format: date-time}
+
+    # --- Orders -----------------------------------------------------------------
+    OrderCreate:
+      type: object
+      required: [community_id, created_by, title, goal_amount, unit]
+      properties:
+        community_id: {type: string, format: uuid}
+        created_by: {type: string, format: uuid}
+        title:
+          type: string
+          minLength: 1
+          maxLength: 150
+          description: Se recortan los espacios en los extremos antes de validar.
+        description:
+          type: [string, "null"]
+          maxLength: 2000
+        goal_amount:
+          $ref: "#/components/schemas/AmountInput"
+          description: Cantidad total a reunir, expresada en `unit`.
+        unit: {$ref: "#/components/schemas/UnitOfMeasure"}
+        closing_at:
+          type: [string, "null"]
+          format: date-time
+          description: |
+            Fecha límite de participación. DEBE incluir zona horaria (p. ej.
+            `2026-12-01T18:00:00-03:00`) y ser futura.
+    OrderStatusUpdate:
+      type: object
+      required: [user_id, status]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+          description: Usuario que solicita el cambio (creador o ADMIN).
+        status: {$ref: "#/components/schemas/OrderStatus"}
+    OrderResponse:
+      type: object
+      required:
+        - id
+        - community_id
+        - created_by
+        - title
+        - description
+        - goal_amount
+        - unit
+        - status
+        - closing_at
+        - created_at
+        - updated_at
+      properties:
+        id: {type: string, format: uuid}
+        community_id: {type: string, format: uuid}
+        created_by: {type: string, format: uuid}
+        title: {type: string}
+        description: {type: [string, "null"]}
+        goal_amount: {$ref: "#/components/schemas/AmountOutput"}
+        unit: {$ref: "#/components/schemas/UnitOfMeasure"}
+        status: {$ref: "#/components/schemas/OrderStatus"}
+        closing_at: {type: [string, "null"], format: date-time}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    ParticipantCreate:
+      type: object
+      required: [user_id, quantity]
+      properties:
+        user_id: {type: string, format: uuid}
+        quantity:
+          $ref: "#/components/schemas/AmountInput"
+          description: Cantidad que compra, en la unidad del pedido.
+    ParticipantResponse:
+      type: object
+      required: [id, order_id, user_id, quantity, status, joined_at]
+      properties:
+        id: {type: string, format: uuid}
+        order_id: {type: string, format: uuid}
+        user_id: {type: string, format: uuid}
+        quantity: {$ref: "#/components/schemas/AmountOutput"}
+        status: {$ref: "#/components/schemas/ParticipantStatus"}
+        joined_at: {type: string, format: date-time}
+
+    # --- Errores ------------------------------------------------------------------
+    ErrorResponse:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          type: string
+          description: Mensaje informativo. Los clientes no deben depender de su texto.
+    HTTPValidationError:
+      type: object
+      properties:
+        detail:
+          type: array
+          items: {$ref: "#/components/schemas/ValidationError"}
+    ValidationError:
+      type: object
+      required: [loc, msg, type]
+      properties:
+        loc:
+          type: array
+          items:
+            anyOf:
+              - type: string
+              - type: integer
+        msg: {type: string}
+        type: {type: string}
