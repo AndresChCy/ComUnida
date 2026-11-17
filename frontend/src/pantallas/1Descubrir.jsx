@@ -8,7 +8,7 @@ const COMUNIDADES_INICIALES = [
     categoria: 'Alimentación',
     descripcion:
       'Juntamos pedidos comunitarios para comprar abarrotes al por mayor y reducir el precio por unidad.',
-    imagen: 'https://images.genius.com/c9f25f2335e20a85ef1a2e1d0025a9c1.1000x1000x1.png',
+    imagen: 'https://www.carriagada.cl/condominio-nuevo-chiguayante/img_1906/',
   },
   {
     id: 'penco',
@@ -16,7 +16,7 @@ const COMUNIDADES_INICIALES = [
     categoria: 'Hogar',
     descripcion:
       'Juntamos pedidos comunitarios para comprar abarrotes al por mayor y reducir el precio por unidad.',
-    imagen: 'https://images.genius.com/c9f25f2335e20a85ef1a2e1d0025a9c1.1000x1000x1.png',
+    imagen: 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTcnY8HdiDP5k-e_-mYXgGNw1NkbM46qeZqHebjMoRmTw9kK-t1RMi4gJE&s=10',
   },
 ];
 
