@@ -41,3 +41,18 @@ class RemoteUsersClient:
         #       return False
         #   response.raise_for_status()
         #   return response.json()["is_active"]
+
+
+
+class DemoUsersClient:
+    """Directorio local de usuarios ficticios para desarrollo.
+
+    No autentica solicitudes: solo permite validar que los UUID de prueba
+    existen. No debe habilitarse en producción.
+    """
+
+    def __init__(self, user_ids: set[UUID]) -> None:
+        self._user_ids = user_ids
+
+    def is_active_user(self, user_id: UUID) -> bool:
+        return user_id in self._user_ids

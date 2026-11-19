@@ -92,3 +92,52 @@ def test_creator_who_is_the_community_admin_can_run_the_whole_flow(api, make_use
         json={"user_id": str(admin), "quantity": "5"},
     )
     assert joined.status_code == 201
+
+
+def test_order_with_multiple_opaque_product_references_and_per_product_limits(api, make_user):
+    admin, member = make_user(), make_user()
+    community = api.post(
+        f"{API}/communities/",
+        json={"name": "Compra de prueba", "location": "Concepción", "created_by": str(admin)},
+    ).json()
+    api.post(
+        f"{API}/communities/{community['id']}/members",
+        json={"user_id": str(member), "acting_user_id": str(admin)},
+    )
+
+    # Estos IDs no existen en ningún servicio: Orders solo los conserva como referencias.
+    order_response = api.post(
+        f"{API}/orders",
+        json={
+            "community_id": community["id"],
+            "created_by": str(admin),
+            "title": "Canasta comunitaria",
+            "items": [
+                {"product_id": "prod-demo-001", "goal_amount": "10", "unit": "KG"},
+                {"product_id": "prod-demo-002", "goal_amount": "5", "unit": "L"},
+            ],
+        },
+    )
+    assert order_response.status_code == 201, order_response.text
+    order = order_response.json()
+    assert [item["product_id"] for item in order["items"]] == ["prod-demo-001", "prod-demo-002"]
+
+    joined = api.post(
+        f"{API}/orders/{order['id']}/participants",
+        json={
+            "user_id": str(member),
+            "items": [
+                {"product_id": "prod-demo-001", "quantity": "4"},
+                {"product_id": "prod-demo-002", "quantity": "2"},
+            ],
+        },
+    )
+    assert joined.status_code == 201, joined.text
+    assert len(joined.json()["item_quantities"]) == 2
+
+    exceeds_only_arroz = api.post(
+        f"{API}/orders/{order['id']}/participants",
+        json={"user_id": str(admin), "items": [{"product_id": "prod-demo-001", "quantity": "7"}]},
+    )
+    # El límite se comprueba por producto (4 + 7 > 10), aunque el pedido tenga más líneas.
+    assert exceeds_only_arroz.status_code == 409

@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
@@ -81,8 +82,9 @@ class OrderService:
             created_by=data.created_by,
             title=data.title,
             description=data.description,
-            goal_amount=data.goal_amount,
-            unit=data.unit,
+            goal_amount=data.items[0].goal_amount if data.items else data.goal_amount,
+            unit=data.items[0].unit if data.items else data.unit,
+            items=[item.model_dump(mode="json") for item in data.items],
             status=OrderStatus.OPEN,
             closing_at=data.closing_at,
         )
@@ -151,20 +153,41 @@ class OrderService:
         if existing is not None and existing.status == ParticipantStatus.ACTIVE:
             raise ConflictError("User already participates in this order")
 
-        # Solo cuentan los participantes ACTIVE: quien se retiró ya no reserva nada.
-        committed = self._repository.sum_active_quantity(order.id)
-        remaining = order.goal_amount - committed
-
-        if data.quantity > remaining:
-            raise ConflictError(
-                f"Quantity exceeds the remaining amount of the order "
-                f"({remaining} {order.unit} left)"
-            )
+        # Pedidos con varios productos: validar la meta independientemente por product_id.
+        item_quantities = [item.model_dump(mode="json") for item in data.items]
+        if order.items:
+            if not item_quantities:
+                raise BusinessRuleViolation("This order requires quantities for its products")
+            goals = {item["product_id"]: Decimal(str(item["goal_amount"])) for item in order.items}
+            selected = {item["product_id"]: Decimal(str(item["quantity"])) for item in item_quantities}
+            if set(selected) - set(goals):
+                raise BusinessRuleViolation("Participation contains a product not included in the order")
+            active_participants = self._repository.list_participants(order.id)
+            for product_id, quantity in selected.items():
+                committed = sum(
+                    Decimal(str(line["quantity"]))
+                    for participant in active_participants
+                    if participant.status == ParticipantStatus.ACTIVE
+                    for line in (participant.item_quantities or [])
+                    if line["product_id"] == product_id
+                )
+                if committed + quantity > goals[product_id]:
+                    raise ConflictError(f"Quantity exceeds the remaining amount for product {product_id}")
+            aggregate_quantity = sum(selected.values(), Decimal("0"))
+        else:
+            committed = self._repository.sum_active_quantity(order.id)
+            remaining = order.goal_amount - committed
+            if data.quantity is None or data.quantity > remaining:
+                raise ConflictError(
+                    f"Quantity exceeds the remaining amount of the order ({remaining} {order.unit} left)"
+                )
+            aggregate_quantity = data.quantity
 
         if existing is not None:
             # Quien se retiró y vuelve a participar reutiliza su fila (hay una
             # sola por usuario y pedido, por la restricción única).
-            existing.quantity = data.quantity
+            existing.quantity = aggregate_quantity
+            existing.item_quantities = item_quantities
             existing.status = ParticipantStatus.ACTIVE
             existing.joined_at = _now()
 
@@ -173,7 +196,8 @@ class OrderService:
         participant = OrderParticipant(
             order_id=order.id,
             user_id=data.user_id,
-            quantity=data.quantity,
+            quantity=aggregate_quantity,
+            item_quantities=item_quantities,
             status=ParticipantStatus.ACTIVE,
         )
 

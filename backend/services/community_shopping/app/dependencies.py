@@ -11,14 +11,23 @@ from sqlalchemy.orm import Session
 from app.modules.communities.public import CommunitiesPublic
 from app.modules.orders.repositories.order_repository import OrderRepository
 from app.modules.orders.services.order_service import OrderService
+from uuid import UUID
+
+from app.shared.config import get_settings
 from app.shared.database import get_db
-from app.shared.users_client import RemoteUsersClient, UsersClient
+from app.shared.users_client import DemoUsersClient, RemoteUsersClient, UsersClient
 
 
 # --- Users (microservicio externo) -------------------------------------------
 # Cliente real pendiente de implementar; en pruebas se sustituye por un mock.
 
 def get_users_client() -> UsersClient:
+    settings = get_settings()
+    if settings.demo_users:
+        return DemoUsersClient({
+            UUID(settings.demo_admin_user_id),
+            UUID(settings.demo_member_user_id),
+        })
     return RemoteUsersClient()
 
 

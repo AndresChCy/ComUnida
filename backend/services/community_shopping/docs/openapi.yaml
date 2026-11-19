@@ -528,7 +528,7 @@ components:
     # --- Orders -----------------------------------------------------------------
     OrderCreate:
       type: object
-      required: [community_id, created_by, title, goal_amount, unit]
+      required: [community_id, created_by, title]
       properties:
         community_id: {type: string, format: uuid}
         created_by: {type: string, format: uuid}
@@ -541,15 +541,46 @@ components:
           type: [string, "null"]
           maxLength: 2000
         goal_amount:
-          $ref: "#/components/schemas/AmountInput"
-          description: Cantidad total a reunir, expresada en `unit`.
+          allOf: [{$ref: "#/components/schemas/AmountInput"}]
+          description: Campo legado para pedidos de un solo producto.
         unit: {$ref: "#/components/schemas/UnitOfMeasure"}
+        items:
+          type: array
+          maxItems: 50
+          description: Referencias opacas a productos del futuro microservicio Catalog.
+          items: {$ref: "#/components/schemas/OrderItemCreate"}
         closing_at:
           type: [string, "null"]
           format: date-time
           description: |
             Fecha límite de participación. DEBE incluir zona horaria (p. ej.
             `2026-12-01T18:00:00-03:00`) y ser futura.
+    OrderItemCreate:
+      type: object
+      required: [product_id, goal_amount, unit]
+      properties:
+        product_id: {type: string, minLength: 1, maxLength: 100, description: ID opaco; no se valida contra Catalog.}
+        goal_amount: {$ref: "#/components/schemas/AmountInput"}
+        unit: {$ref: "#/components/schemas/UnitOfMeasure"}
+    OrderItemResponse:
+      type: object
+      required: [product_id, goal_amount, unit]
+      properties:
+        product_id: {type: string}
+        goal_amount: {$ref: "#/components/schemas/AmountOutput"}
+        unit: {$ref: "#/components/schemas/UnitOfMeasure"}
+    ParticipantItemCreate:
+      type: object
+      required: [product_id, quantity]
+      properties:
+        product_id: {type: string, minLength: 1, maxLength: 100}
+        quantity: {$ref: "#/components/schemas/AmountInput"}
+    ParticipantItemResponse:
+      type: object
+      required: [product_id, quantity]
+      properties:
+        product_id: {type: string}
+        quantity: {$ref: "#/components/schemas/AmountOutput"}
     OrderStatusUpdate:
       type: object
       required: [user_id, status]
@@ -581,18 +612,25 @@ components:
         description: {type: [string, "null"]}
         goal_amount: {$ref: "#/components/schemas/AmountOutput"}
         unit: {$ref: "#/components/schemas/UnitOfMeasure"}
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/OrderItemResponse"}
         status: {$ref: "#/components/schemas/OrderStatus"}
         closing_at: {type: [string, "null"], format: date-time}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
     ParticipantCreate:
       type: object
-      required: [user_id, quantity]
+      required: [user_id]
       properties:
         user_id: {type: string, format: uuid}
         quantity:
-          $ref: "#/components/schemas/AmountInput"
-          description: Cantidad que compra, en la unidad del pedido.
+          allOf: [{$ref: "#/components/schemas/AmountInput"}]
+          description: Cantidad agregada para pedidos legados de un solo producto.
+        items:
+          type: array
+          maxItems: 50
+          items: {$ref: "#/components/schemas/ParticipantItemCreate"}
     ParticipantResponse:
       type: object
       required: [id, order_id, user_id, quantity, status, joined_at]
@@ -601,6 +639,9 @@ components:
         order_id: {type: string, format: uuid}
         user_id: {type: string, format: uuid}
         quantity: {$ref: "#/components/schemas/AmountOutput"}
+        item_quantities:
+          type: array
+          items: {$ref: "#/components/schemas/ParticipantItemResponse"}
         status: {$ref: "#/components/schemas/ParticipantStatus"}
         joined_at: {type: string, format: date-time}
 
