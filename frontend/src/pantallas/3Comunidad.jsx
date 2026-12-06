@@ -23,7 +23,7 @@ function BarraProgreso({ porcentaje }) {
 function CompraCard({ pedido, onVerPedido, compacta = false }) {
   const items = pedido.items || [];
   const target = items.length ? items.reduce((sum, item) => sum + Number(item.goal_amount), 0) : Number(pedido.goal_amount || 0);
-  const porcentaje = target > 0 ? Math.round((committed / target) * 100) : 0;
+  // const porcentaje = target > 0 ? Math.round((committed / target) * 100) : 0;
   const resumen = items.length ? items.map((item) => buscarProductoDemo(item.product_id).nombre).join(', ') : `${pedido.goal_amount || 0} ${pedido.unit || ''}`;
   const nombre = pedido.title || 'Pedido comunitario';
   if (compacta) return (
