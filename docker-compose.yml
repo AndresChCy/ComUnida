@@ -1,0 +1,100 @@
+# Levanta TODO el sistema en desarrollo desde la raíz del repositorio:
+#
+#   docker compose up --build
+#
+#   Frontend  http://localhost:5173
+#   API       http://localhost:8000   (documentación: /docs)
+#
+# Servicios: db (PostgreSQL) -> api (migra y arranca) -> seed (datos de demo,
+# se ejecuta una vez y termina) y frontend (Vite, con recarga automática).
+# Configuración opcional en un archivo .env de la raíz (ver .env.example).
+name: comunida
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-community}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-community}
+      POSTGRES_DB: ${POSTGRES_DB:-community_shopping}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    # No se publica al exterior. Para conectarte desde tu máquina, descomenta:
+    # ports:
+    #   - "127.0.0.1:5432:5432"
+
+  api:
+    build: ./backend/services/community_shopping
+    image: comunida/community-shopping:dev
+    restart: unless-stopped
+    environment: &api-env
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-community}:${POSTGRES_PASSWORD:-community}@db:5432/${POSTGRES_DB:-community_shopping}
+      # El microservicio Users no existe aún: "stub" acepta cualquier UUID como
+      # usuario válido. Solo desarrollo; ponlo en "remote" cuando exista Users.
+      USERS_SERVICE_MODE: ${USERS_SERVICE_MODE:-stub}
+      # La siembra de demostración la hace el servicio `seed`, no el arranque.
+      SEED_COMMUNITIES: "false"
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${API_PORT:-8000}:8000"
+    networks:
+      - internal
+    # /health solo responde cuando las migraciones ya se aplicaron.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  # Puebla la base con comunidades, miembros y pedidos de ejemplo. Es idempotente
+  # (se puede repetir sin duplicar). Para restaurar los datos de demo desde cero:
+  #   docker compose run --rm seed python -m scripts.seed_demo --reset
+  seed:
+    build: ./backend/services/community_shopping
+    image: comunida/community-shopping:dev
+    restart: "no"
+    command: ["python", "-m", "scripts.seed_demo"]
+    environment: *api-env
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - internal
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    environment:
+      # Vite reenvía /api al contenedor `api`: el navegador solo habla con :5173.
+      VITE_PROXY_TARGET: http://api:8000
+      # Windows/macOS: detecta cambios en archivos montados.
+      CHOKIDAR_USEPOLLING: "true"
+    volumes:
+      # Código montado: los cambios se ven al instante.
+      - ./frontend:/app
+      # Conserva los node_modules del contenedor (Linux) aparte de los del host.
+      - /app/node_modules
+    ports:
+      - "${FRONTEND_PORT:-5173}:5173"
+    depends_on:
+      - api
+    networks:
+      - internal
+
+networks:
+  internal:
+    driver: bridge
+
+volumes:
+  postgres_data:

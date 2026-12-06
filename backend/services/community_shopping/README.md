@@ -22,6 +22,16 @@ docker compose up --build
 * PostgreSQL no se publica al exterior (ver comentario en `docker-compose.yml`).
 * Detener conservando datos: `docker compose down` · borrando datos: `docker compose down -v`.
 
+## Datos de demostración
+
+```bash
+python -m scripts.seed_demo            # añade lo que falte (idempotente)
+python -m scripts.seed_demo --reset    # BORRA todo y vuelve a sembrar
+```
+
+Requiere las migraciones aplicadas. Con Docker Compose desde la raíz del
+repositorio lo ejecuta el servicio `seed`. Ver el README de la raíz.
+
 ## Contrato de la API
 
 La API debe cumplir [`docs/openapi.yaml`](docs/openapi.yaml); las reglas
@@ -106,6 +116,10 @@ validación bloquea la fila del pedido (`SELECT ... FOR UPDATE`) para que
 participaciones simultáneas no la excedan.
 
 ## Pendiente: integración con Users
+
+**Modo de desarrollo:** con `USERS_SERVICE_MODE=stub` se usa `StubUsersClient`,
+que da por válido a cualquier UUID, y los endpoints anteriores funcionan sin el
+servicio Users. El valor por defecto es `remote`. No usar `stub` en producción.
 
 `RemoteUsersClient` lanza `PendingFeatureError` (501). Hasta implementarlo, los
 endpoints de `communities` y `orders` que validan usuarios (crear comunidad,

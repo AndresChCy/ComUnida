@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -21,8 +22,17 @@ from app.shared.exceptions import (
 )
 
 
+logger = logging.getLogger("uvicorn.error")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if get_settings().users_service_mode == "stub":
+        logger.warning(
+            "USERS_SERVICE_MODE=stub: los usuarios NO se validan "
+            "(cualquier UUID es válido). Solo para desarrollo."
+        )
+
     # Las tablas las crea Alembic (`alembic upgrade head`), no la aplicación.
     if get_settings().seed_communities:
         with SessionLocal() as db:

@@ -39,7 +39,6 @@ código de estado.
 | Identificadores | UUID (texto) |
 | Fechas | ISO 8601. Las de entrada (`closing_at`) **deben** llevar zona horaria. Las de salida son UTC; si no traen designador de zona (hoy `communities.created_at`), se interpretan como UTC. |
 | Cantidades de entrada (`goal_amount`, `quantity`) | Número o texto decimal, > 0, hasta 9 enteros y 3 decimales |
-| Referencias de producto (`product_id`) | Texto opaco de 1–100 caracteres; Orders no consulta ni valida Catalog |
 | Cantidades de salida | **Siempre texto con 3 decimales**: `"10.000"`. Nunca como número. |
 | Textos | `title` 1–150 caracteres (se recortan espacios), `description` ≤ 2000 |
 | Unidades (`unit`) | `UNIT`, `KG`, `G`, `L`, `ML` |
@@ -61,14 +60,6 @@ parámetros opcionales (cambio compatible).
 **Sin idempotencia.** Repetir un `POST` no es seguro: la duplicidad se detecta
 solo donde hay restricción única (participación) y responde 409.
 
-## Productos y pedidos con varias líneas
-
-`OrderCreate.items` permite enviar hasta 50 líneas `{product_id, goal_amount, unit}`. `product_id` es una referencia opaca al futuro microservicio Catalog: puede ser un ID ficticio durante desarrollo y no tiene clave foránea. El servicio Orders persiste la referencia, la meta y la unidad; no persiste nombre, marca ni precio del catálogo.
-
-`ParticipantCreate.items` permite enviar `{product_id, quantity}` para uno o más productos del pedido. La API verifica que cada referencia pertenezca al pedido y que la suma de cantidades ACTIVE no supere la meta de esa línea. La respuesta expone esas cantidades en `item_quantities`. Los campos agregados `goal_amount`, `unit` y `quantity` se mantienen para compatibilidad con pedidos anteriores de una sola línea.
-
-El catálogo ficticio visual está en `frontend/src/catalogoDemo.js`; sus precios son referenciales inventados y no se usan en cálculos del backend.
-
 ## Reglas de negocio que el contrato garantiza
 
 1. Un pedido solo lo crea un miembro activo de su comunidad.
@@ -77,7 +68,9 @@ El catálogo ficticio visual está en `frontend/src/catalogoDemo.js`; sus precio
 4. No se participa ni se retira en un pedido cerrado: estado distinto de `OPEN`
    o `closing_at` vencida. El estado no cambia solo al vencer la fecha; la
    fecha se evalúa en cada operación.
-5. **Meta:** en pedidos legados, la suma de `quantity` de los participantes `ACTIVE` nunca supera `goal_amount`. En pedidos con líneas, la suma de `item_quantities.quantity` por `product_id` nunca supera la meta de esa línea. Se puede igualar. Los `WITHDRAWN` no cuentan. La comprobación se hace con el pedido bloqueado, así que es segura ante peticiones simultáneas.
+5. **Meta:** la suma de `quantity` de los participantes `ACTIVE` nunca supera
+   `goal_amount`. Se puede igualar. Los `WITHDRAWN` no cuentan. La comprobación
+   se hace con el pedido bloqueado, así que es segura ante peticiones simultáneas.
 6. Transiciones de estado: `OPEN → CLOSED | CANCELLED`, `CLOSED → COMPLETED | CANCELLED`;
    `COMPLETED` y `CANCELLED` son finales. Las cambia el creador del pedido o un
    ADMIN de la comunidad.
@@ -104,7 +97,7 @@ El catálogo ficticio visual está en `frontend/src/catalogoDemo.js`; sus precio
 * **Integración con Users.** `RemoteUsersClient` no está implementado, así que
   `create_community`, `add_member`, `list_user_communities`, `create_order`,
   `join_order` y `change_order_status` responden 501 con la composición real
-  (con Users simulado, como en los tests, funcionan). Falta decidir cómo se
+  (con Users simulado, como en los tests, o con `USERS_SERVICE_MODE=stub` en desarrollo, funcionan). Falta decidir cómo se
   responde si Users no está disponible (propuesta: 503).
 * **Gestión de membresías.** Aún no hay endpoints para cambiar el rol, retirar
   a un miembro (`REMOVED`) ni aprobar solicitudes (`PENDING`); esos estados

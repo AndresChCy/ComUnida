@@ -6,7 +6,6 @@ from enum import StrEnum
 from sqlalchemy import (
     CheckConstraint,
     DateTime,
-    JSON,
     Enum,
     ForeignKey,
     Numeric,
@@ -53,10 +52,7 @@ class OrderParticipant(Base):
         index=True
     )
 
-    # Detalle por producto (referencias opacas al futuro Catalog).
-    item_quantities: Mapped[list[dict]] = mapped_column(JSON, nullable=False, default=list)
-
-    # Cantidad agregada para compatibilidad con pedidos de una sola unidad.
+    # Cantidad que este participante compra, en la unidad del pedido.
     quantity: Mapped[Decimal] = mapped_column(
         Numeric(12, 3),
         nullable=False

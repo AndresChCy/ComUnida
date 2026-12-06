@@ -1,82 +1,112 @@
-# ComUnida — entorno integrado de desarrollo
+# ComUnida
+Sistema de compras mayoristas para comunidades
 
-Este paquete integra el frontend React/Vite con el servicio Community Shopping (FastAPI) y PostgreSQL. También incorpora líneas de productos de demostración mediante IDs opacos, a la espera del futuro microservicio Catalog.
+# Ejecutar todo con Docker
 
-## Servicios y puertos
-
-| Contenedor | Función | Acceso local |
-|---|---|---|
-| `frontend` | React + Vite | http://localhost:5173 |
-| `api` | FastAPI | http://localhost:8000 · Swagger: `/docs` |
-| `db` | PostgreSQL 16 | Solo red interna Docker |
-
-## Requisitos
-
-- Docker Desktop o Docker Engine con el plugin `docker compose`.
-- No es necesario instalar Node, Python ni PostgreSQL en el equipo anfitrión.
-
-## Levantar el entorno
-
-Desde la raíz del repositorio (donde está `compose.yaml`):
+Desde la raíz del repositorio (requiere Docker con Compose):
 
 ```bash
 docker compose up --build
 ```
 
-La API espera a que PostgreSQL esté saludable y ejecuta `alembic upgrade head` antes de iniciar. La migración `0003` agrega referencias de productos y cantidades por producto. El seed crea las comunidades de demostración.
-
-Abre: 
-
-- Frontend: http://localhost:5173
-- Swagger: http://localhost:8000/docs
-- Health check: http://localhost:8000/health
-
-Para revisar los logs: `docker compose logs -f api frontend`. Para detener: `docker compose down`. Para borrar también la base de datos de demostración: `docker compose down -v`.
-
-## Flujo de prueba sugerido
-
-1. Entra a la aplicación. El frontend usa inicialmente el usuario ADMIN de demostración (`00000000-0000-4000-8000-000000000001`).
-2. Abre una comunidad de demostración y crea un pedido.
-3. Añade uno o más productos desde el catálogo local ficticio. Cada producto muestra un ID de referencia, una unidad, un precio referencial y una meta de cantidad.
-4. Publica el pedido. En la vista del pedido aparecen las metas independientes por producto.
-5. Para probar como miembro, cambia `VITE_DEMO_USER_ID` en `compose.yaml` a `00000000-0000-4000-8000-000000000002` y recrea el contenedor frontend:
-
-   ```bash
-   docker compose up -d --force-recreate frontend
-   ```
-
-6. Recarga el navegador y participa indicando cantidades para uno o varios productos. La API valida que la suma comprometida por cada `product_id` no supere la meta de ese producto.
-7. Para volver al administrador, restaura el primer UUID y recrea el frontend.
-
-Si modificas `compose.yaml`, código del backend o dependencias del frontend, usa `docker compose up --build` para reconstruir. Si solo modificas código frontend, el volumen de desarrollo lo refleja y Vite debería recargar automáticamente.
-
-## Catálogo de demostración y futuro microservicio Catalog
-
-El archivo `frontend/src/catalogoDemo.js` contiene productos ficticios con IDs como `prod-demo-001`. Son datos locales exclusivamente visuales: nombre, marca, unidad y precio referencial. No se crea una tabla de productos ni se afirma que esos IDs existan en un catálogo real.
-
-Orders persiste únicamente referencias opacas (`product_id`), meta (`goal_amount`) y unidad (`unit`) en `orders.items`. Las participaciones guardan cantidades por `product_id` en `order_participants.item_quantities`. No hay clave foránea ni llamada al futuro servicio Catalog. Cuando Catalog exista, el frontend podrá resolver los IDs mediante su API sin cambiar la idea del contrato de Orders.
-
-Los precios son inventados para pruebas de interfaz y no participan en cálculos, cobros ni validaciones del backend.
-
-## Usuarios de demostración
-
-| Rol | UUID |
+| Qué | Dónde |
 |---|---|
-| ADMIN | `00000000-0000-4000-8000-000000000001` |
-| MEMBER | `00000000-0000-4000-8000-000000000002` |
+| Frontend | http://localhost:5173 |
+| API y documentación | http://localhost:8000/docs |
 
-El microservicio Users aún no está implementado. La integración de demostración reconoce estos usuarios mediante el cliente simulado del backend. El UUID del frontend es solo un selector de identidad de prueba, no autenticación. No desplegar este modo públicamente.
-
-## Pruebas backend
-
-Desde `backend/services/community_shopping` (con dependencias de `requirements-dev.txt` instaladas):
+Se levantan cuatro servicios: `db` (PostgreSQL), `api` (aplica las migraciones y
+arranca), `seed` (carga datos de demostración, se ejecuta una vez y termina) y
+`frontend` (Vite con recarga automática). Para cambiar contraseñas o puertos,
+copia `.env.example` como `.env`.
 
 ```bash
-python -m pytest -q
+docker compose down            # detener conservando los datos
+docker compose down -v         # detener y BORRAR la base de datos
+docker compose up --build db api frontend   # arrancar sin datos de demostración
+docker compose run --rm seed python -m scripts.seed_demo --reset   # restaurar los datos de demo
 ```
 
-Las pruebas incluyen el flujo de pedidos con varios IDs de productos inexistentes en Catalog y validación independiente de metas por producto.
+El seed es idempotente: repetirlo no duplica nada ni toca lo que hayas creado.
 
-## Nota de compatibilidad
+## Usuarios de prueba (mientras no exista el microservicio Users)
 
-Se mantienen `goal_amount`, `unit` y `quantity` como campos agregados/legados para que los pedidos antiguos de un solo producto sigan funcionando. Los pedidos nuevos usan `items` y `item_quantities`.
+No hay login. Una persona usuaria es solo un UUID, y la cabecera del frontend
+tiene un **selector de usuario** para actuar como cualquiera de los seis
+usuarios de demostración (o pegar un UUID cualquiera). Para que el backend los
+acepte, `USERS_SERVICE_MODE=stub` (valor por defecto en Docker Compose) hace que
+cualquier UUID cuente como usuario válido. **Solo para desarrollo.**
+
+| Usuario | Pertenece a |
+|---|---|
+| Laura Muñoz (por defecto) | Chiguayante (admin) |
+| Pedro Soto | Chiguayante, Barrio Universitario |
+| Camila Rojas | Chiguayante, Penco |
+| Jorge Fuentes | Chiguayante, Barrio Universitario, San Pedro de la Paz (admin) |
+| Valentina Araya | Penco, Barrio Universitario (admin), San Pedro de la Paz |
+| Diego Pérez | Penco (admin), Barrio Universitario |
+
+Sugerencias para probar: entra como Laura y participa en la "Despensa
+compartida"; cambia a Valentina (no es de Chiguayante) y comprueba que no puede;
+como administrador, incorpora miembros desde la pestaña *Miembros*.
+
+Los ids están definidos en `backend/services/community_shopping/scripts/seed_demo.py`
+y duplicados en `frontend/src/usuarios/usuariosDemo.js`: si cambias uno, cambia
+el otro. Al implementar Users, basta con implementar `RemoteUsersClient`, usar
+`USERS_SERVICE_MODE=remote` y sustituir `UsuarioProvider` por el login real.
+
+## Catálogo de prueba y lo que el frontend muestra hoy
+
+El backend aún no tiene productos ni proveedores, así que el catálogo es
+estático: `frontend/src/catalogo/catalogoDemo.js`. Cada producto tiene una
+**unidad de medida fija** y **metas prehechas por su proveedor** (con el precio
+unitario de cada una). Quien crea un pedido elige un producto y una de esas
+metas; no puede escribir una meta libre.
+
+Al crear el pedido, la meta y la unidad se guardan como campos de la API
+(`goal_amount`, `unit`); el producto, el proveedor y el precio quedan escritos
+en la descripción. Un pedido corresponde a un solo producto. Cada participante
+aporta una cantidad, y la suma no puede superar la meta.
+
+Aún no hay en la API imágenes ni puntos de retiro (se pueden indicar en las
+notas del pedido). Cuando exista un servicio de catálogo, basta con reemplazar
+`catalogoDemo.js` por llamadas a la API conservando su forma de datos.
+
+# Estructura del proyecto
+
+Esquema conceptual del proyecto, la carpeta infraestructure se utiliza para presunta subida a AWS del sistema.
+
+```text
+compras-comunitarias/
+│
+├── backend/
+│   ├── services/
+│   │   ├── community_shopping/
+│   │   │   ├── src/
+│   │   │   │   ├── api/
+│   │   │   │   ├── schemas/
+│   │   │   │   ├── models/
+│   │   │   │   ├── services/
+│   │   │   │   ├── repositories/
+│   │   │   │   ├── main.py
+│   │   │   │   └── handler.py
+│   │   │   ├── tests/
+│   │   │   └── requirements.txt
+│   │   │
+│   │   └── pagos/
+│   │       ├── src/
+│   │       ├── tests/
+│   │       └── requirements.txt
+│   │
+│   └── shared/
+│
+├── infrastructure/
+│   
+├── frontend/
+│
+├── docs/
+│
+├── .gitignore
+└── README.md
+
+```
+---

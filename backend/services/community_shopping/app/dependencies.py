@@ -11,23 +11,27 @@ from sqlalchemy.orm import Session
 from app.modules.communities.public import CommunitiesPublic
 from app.modules.orders.repositories.order_repository import OrderRepository
 from app.modules.orders.services.order_service import OrderService
-from uuid import UUID
-
 from app.shared.config import get_settings
 from app.shared.database import get_db
-from app.shared.users_client import DemoUsersClient, RemoteUsersClient, UsersClient
+from app.shared.users_client import RemoteUsersClient, StubUsersClient, UsersClient
 
 
 # --- Users (microservicio externo) -------------------------------------------
 # Cliente real pendiente de implementar; en pruebas se sustituye por un mock.
+# Para desarrollo hay un modo "stub" (USERS_SERVICE_MODE=stub) que acepta
+# cualquier id de usuario, de modo que el frontend pueda probarse ya.
 
 def get_users_client() -> UsersClient:
-    settings = get_settings()
-    if settings.demo_users:
-        return DemoUsersClient({
-            UUID(settings.demo_admin_user_id),
-            UUID(settings.demo_member_user_id),
-        })
+    mode = get_settings().users_service_mode
+
+    if mode == "stub":
+        return StubUsersClient()
+
+    if mode != "remote":
+        raise RuntimeError(
+            f"USERS_SERVICE_MODE inválido: {mode!r} (usa 'remote' o 'stub')"
+        )
+
     return RemoteUsersClient()
 
 

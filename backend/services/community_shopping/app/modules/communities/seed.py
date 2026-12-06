@@ -1,53 +1,38 @@
-"""Datos de demostración para desarrollo local."""
+"""Comunidades de demostración.
 
-from uuid import UUID
+Antes vivía en main.py y se ejecutaba al importar la aplicación. Ahora se
+invoca desde el arranque solo si SEED_COMMUNITIES=true (ver app/main.py).
+"""
 
 from sqlalchemy.orm import Session
 
-from app.modules.communities.models.community import Community, CommunityMember, MembershipStatus
-from app.modules.communities.roles import CommunityRole
-from app.shared.config import get_settings
+from app.modules.communities.models.community import Community
 
 
 def seed_communities(db: Session):
-    settings = get_settings()
-    admin_id = UUID(settings.demo_admin_user_id)
-    member_id = UUID(settings.demo_member_user_id)
-
     if db.query(Community).count() == 0:
         communities = [
             Community(
-                name="Comunidad Centro",
-                description="Vecinos que coordinan compras comunitarias.",
-                location="Concepción",
-                created_by=admin_id,
+                name="Centro de Concepción",
+                description="Comunidad del centro de Concepción",
+                location="Concepción"
             ),
             Community(
-                name="Comunidad Universitaria",
-                description="Compras compartidas para residentes del sector universitario.",
-                location="Concepción",
-                created_by=admin_id,
+                name="Barrio Universitario",
+                description="Comunidad del sector universitario",
+                location="Concepción"
             ),
             Community(
                 name="Lorenzo Arenas",
-                description="Comunidad de vecinos de Lorenzo Arenas.",
-                location="Concepción",
-                created_by=admin_id,
+                description="Comunidad de Lorenzo Arenas",
+                location="Concepción"
             ),
             Community(
                 name="San Pedro de la Paz",
-                description="Comunidad de vecinos de San Pedro de la Paz.",
-                location="San Pedro de la Paz",
-                created_by=admin_id,
-            ),
+                description="Comunidad de San Pedro de la Paz",
+                location="San Pedro de la Paz"
+            )
         ]
+
         db.add_all(communities)
-        db.flush()
-        for community in communities:
-            db.add_all([
-                CommunityMember(user_id=admin_id, community_id=community.id,
-                                role=CommunityRole.ADMIN, status=MembershipStatus.ACTIVE),
-                CommunityMember(user_id=member_id, community_id=community.id,
-                                role=CommunityRole.MEMBER, status=MembershipStatus.ACTIVE),
-            ])
         db.commit()

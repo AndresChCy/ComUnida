@@ -25,9 +25,9 @@ class Settings:
     database_url: str
     # Siembra las comunidades de demostración al arrancar (solo desarrollo).
     seed_communities: bool
-    demo_users: bool
-    demo_admin_user_id: str
-    demo_member_user_id: str
+    # Cómo se valida a los usuarios: "remote" (microservicio Users real, aún
+    # pendiente) o "stub" (acepta cualquier id; SOLO para desarrollo/demo).
+    users_service_mode: str
 
 
 @lru_cache
@@ -35,7 +35,5 @@ def get_settings() -> Settings:
     return Settings(
         database_url=os.getenv("DATABASE_URL", _DEFAULT_DATABASE_URL),
         seed_communities=_env_bool("SEED_COMMUNITIES", default=False),
-        demo_users=_env_bool("DEMO_USERS", default=False),
-        demo_admin_user_id=os.getenv("DEMO_ADMIN_USER_ID", "00000000-0000-4000-8000-000000000001"),
-        demo_member_user_id=os.getenv("DEMO_MEMBER_USER_ID", "00000000-0000-4000-8000-000000000002"),
+        users_service_mode=os.getenv("USERS_SERVICE_MODE", "remote").strip().lower(),
     )

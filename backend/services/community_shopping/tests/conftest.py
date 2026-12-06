@@ -4,6 +4,9 @@ from uuid import UUID, uuid4
 # Las pruebas nunca deben tocar la base de datos real: se fuerza SQLite en
 # memoria antes de importar la aplicación (que crea su engine al importarse).
 os.environ["DATABASE_URL"] = "sqlite+pysqlite://"
+# Idem para Users: la composición real debe ser el cliente remoto (501), aunque
+# el .env del desarrollador active el modo "stub".
+os.environ["USERS_SERVICE_MODE"] = "remote"
 
 import pytest
 from fastapi.testclient import TestClient

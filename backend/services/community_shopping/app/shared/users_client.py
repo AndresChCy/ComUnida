@@ -21,6 +21,19 @@ class UsersClient(Protocol):
         ...
 
 
+class StubUsersClient:
+    """Sustituto de desarrollo: da por activo a cualquier usuario.
+
+    Permite probar el sistema completo (frontend incluido) mientras el
+    microservicio Users no existe. NO valida nada: cualquier UUID es un usuario
+    válido. Se activa con USERS_SERVICE_MODE=stub y nunca debe usarse en
+    producción (ver `get_users_client` en app/dependencies.py).
+    """
+
+    def is_active_user(self, user_id: UUID) -> bool:
+        return True
+
+
 class RemoteUsersClient:
     """Cliente real del microservicio Users: PENDIENTE de implementar.
 
@@ -41,18 +54,3 @@ class RemoteUsersClient:
         #       return False
         #   response.raise_for_status()
         #   return response.json()["is_active"]
-
-
-
-class DemoUsersClient:
-    """Directorio local de usuarios ficticios para desarrollo.
-
-    No autentica solicitudes: solo permite validar que los UUID de prueba
-    existen. No debe habilitarse en producción.
-    """
-
-    def __init__(self, user_ids: set[UUID]) -> None:
-        self._user_ids = user_ids
-
-    def is_active_user(self, user_id: UUID) -> bool:
-        return user_id in self._user_ids

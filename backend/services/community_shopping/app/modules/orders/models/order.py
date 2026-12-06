@@ -6,7 +6,6 @@ from enum import StrEnum
 from sqlalchemy import (
     CheckConstraint,
     DateTime,
-    JSON,
     Enum,
     ForeignKey,
     Numeric,
@@ -73,9 +72,6 @@ class Order(Base):
         String(150),
         nullable=False
     )
-
-    # Referencias opacas al futuro microservicio Catalog. No hay FK ni validación externa.
-    items: Mapped[list[dict]] = mapped_column(JSON, nullable=False, default=list)
 
     description: Mapped[str | None] = mapped_column(
         Text,
