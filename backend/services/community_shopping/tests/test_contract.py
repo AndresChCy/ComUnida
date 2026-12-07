@@ -85,7 +85,7 @@ def test_schemas_match(contract, live):
             continue
 
         assert set(actual.get("properties", {})) == set(expected["properties"]), name
-        assert set(actual.get("required", [])) == set(expected["required"]), name
+        assert set(actual.get("required", [])) == set(expected.get("required", [])), name
 
 
 def test_app_does_not_expose_undocumented_schemas(contract, live):
