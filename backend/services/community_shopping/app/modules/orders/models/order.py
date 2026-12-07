@@ -9,6 +9,7 @@ from sqlalchemy import (
     JSON,
     Enum,
     ForeignKey,
+    Integer,
     Numeric,
     String,
     Text,
@@ -127,5 +128,12 @@ class Order(Base):
 
     closing_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
+        nullable=True
+    )
+
+    # Tasa de envío estimada (puntos base) con la que se calcularon los precios
+    # de las líneas. NULL en pedidos sin precios (legados).
+    shipping_rate_bps: Mapped[int | None] = mapped_column(
+        Integer,
         nullable=True
     )

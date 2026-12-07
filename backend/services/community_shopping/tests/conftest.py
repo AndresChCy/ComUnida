@@ -11,10 +11,13 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+import app.modules.catalog.models  # noqa: E402,F401
 import app.modules.communities.models  # noqa: E402,F401
 import app.modules.orders.models  # noqa: E402,F401
+import app.modules.payments.models  # noqa: E402,F401
 from app.dependencies import get_communities_public, get_users_client  # noqa: E402
 from app.main import app  # noqa: E402
+from app.modules.catalog.models import Product, ProductLot, ProductUnit  # noqa: E402
 from app.modules.communities.models.community import Community  # noqa: E402
 from app.modules.communities.public import (  # noqa: E402
     CommunitiesPublic,
@@ -189,3 +192,41 @@ def make_community(session_factory, fake_communities):
         return community_id
 
     return _make_community
+
+
+@pytest.fixture()
+def make_product(session_factory):
+    """Inserta un producto en el catálogo y devuelve su id."""
+
+    def _make_product(
+        product_id="arroz",
+        name="Arroz",
+        unit=ProductUnit.UNIT,
+        lot_units=30,
+        lot_price=90_000,
+        category="Abarrotes",
+        extra_lots=(),
+        **extra,
+    ) -> str:
+        """Crea un producto con un lote (y `extra_lots`: tuplas (unidades, precio))."""
+        lots = [(lot_units, lot_price), *extra_lots]
+
+        with session_factory() as db:
+            db.add(
+                Product(
+                    id=product_id,
+                    name=name,
+                    category=category,
+                    unit=unit,
+                    lots=[
+                        ProductLot(id=f"{product_id}-lote-{units}", units=units, price=price)
+                        for units, price in lots
+                    ],
+                    **extra,
+                )
+            )
+            db.commit()
+
+        return product_id
+
+    return _make_product

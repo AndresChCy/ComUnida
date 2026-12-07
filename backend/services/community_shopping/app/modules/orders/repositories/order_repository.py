@@ -1,13 +1,15 @@
+from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.modules.orders.models.order import Order
 from app.modules.orders.models.order_participant import (
     OrderParticipant,
+    ParticipantPaymentStatus,
     ParticipantStatus,
 )
 
@@ -65,11 +67,31 @@ class OrderRepository:
             )
         )
 
-    def sum_active_quantity(self, order_id: UUID) -> Decimal:
+    def sum_active_quantity(self, order_id: UUID, now: datetime) -> Decimal:
+        """Suma las unidades que están tomadas (ocupadas) en el pedido.
+
+        Cuentan los participantes ACTIVE con pago autorizado o capturado, y
+        los que aún no pagan pero tienen la reserva vigente (o sin vencimiento).
+        Debe coincidir con `OrderService._holds_units`.
+        """
+        holds_units = or_(
+            OrderParticipant.payment_status.in_(
+                (ParticipantPaymentStatus.AUTHORIZED, ParticipantPaymentStatus.CAPTURED)
+            ),
+            and_(
+                OrderParticipant.payment_status == ParticipantPaymentStatus.PENDING,
+                or_(
+                    OrderParticipant.reserved_until.is_(None),
+                    OrderParticipant.reserved_until > now,
+                ),
+            ),
+        )
+
         total = self._db.scalar(
             select(func.coalesce(func.sum(OrderParticipant.quantity), 0)).where(
                 OrderParticipant.order_id == order_id,
-                OrderParticipant.status == ParticipantStatus.ACTIVE
+                OrderParticipant.status == ParticipantStatus.ACTIVE,
+                holds_units,
             )
         )
 

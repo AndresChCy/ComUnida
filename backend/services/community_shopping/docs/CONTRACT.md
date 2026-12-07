@@ -63,11 +63,43 @@ solo donde hay restricción única (participación) y responde 409.
 
 ## Productos y pedidos con varias líneas
 
-`OrderCreate.items` permite enviar hasta 50 líneas `{product_id, goal_amount, unit}`. `product_id` es una referencia opaca al futuro microservicio Catalog: puede ser un ID ficticio durante desarrollo y no tiene clave foránea. El servicio Orders persiste la referencia, la meta y la unidad; no persiste nombre, marca ni precio del catálogo.
+`OrderCreate.items` permite hasta 50 líneas `{product_id, lots}`. `product_id` referencia a la tabla `products` del módulo catalog (el cliente nunca envía precios: el servidor los lee del catálogo). Al crear el pedido se guarda una copia (snapshot) del nombre, unidades por lote, precio del lote, envío y precio por unidad en `orders.items`, así un cambio posterior del catálogo no altera pedidos existentes. El formato anterior `{product_id, goal_amount, unit}` sigue aceptándose sin precios.
 
 `ParticipantCreate.items` permite enviar `{product_id, quantity}` para uno o más productos del pedido. La API verifica que cada referencia pertenezca al pedido y que la suma de cantidades ACTIVE no supere la meta de esa línea. La respuesta expone esas cantidades en `item_quantities`. Los campos agregados `goal_amount`, `unit` y `quantity` se mantienen para compatibilidad con pedidos anteriores de una sola línea.
 
-El catálogo ficticio visual está en `frontend/src/catalogoDemo.js`; sus precios son referenciales inventados y no se usan en cálculos del backend.
+El frontend lee el catálogo real con `GET /products` (hook `useCatalogo`) y muestra el costo en vivo con `POST /orders/quote`. `frontend/src/catalogoDemo.js` ya no se usa.
+
+## Catálogo, precios y monto a pagar
+
+**Catálogo.** El módulo `catalog` guarda cada producto en `products` con lo que interesa a quien compra: nombre, marca, descripción, categoría, presentación ("Bolsa de 1 kg"), origen, código de barras, duración, almacenamiento y el **contenido de cada unidad** (`content_amount` entero en `G` o `ML`; 1 kg = 1000 G, 1 L = 1000 ML). El precio no está en el producto sino en sus **lotes** (`product_lots`: `units` y `price` en pesos enteros). Un producto puede tener varios lotes (por ejemplo de 30 y 40 unidades); hoy cada uno tiene uno. `GET /products` (filtros `category` y `q`) y `GET /products/{id}` devuelven el producto con sus lotes, el precio de referencia por unidad sin envío y el contenido total de cada lote. Para ampliar el catálogo se añaden filas a `app/modules/catalog/seed.py` (con `SEED_CATALOG=true` se agregan al arrancar los productos que faltan, sin tocar los existentes). Orders no accede a las tablas del catálogo: pasa por `catalog/public.py`.
+
+**El precio lo pone el servidor.** Una línea de pedido se crea con `product_id`, `lots` y, si el producto tiene varios lotes, `lot_id` (con un solo lote no hace falta; sin `lot_id` y con varios lotes es un 422, y un `lot_id` inexistente un 404). La unidad, las unidades por lote y el precio salen del catálogo. El cliente no envía precios (`goal_amount`/`unit` junto con `lots` es un 422). Las líneas sin `lots` (`goal_amount` + `unit`) son el formato legado, sin precio; un pedido no mezcla líneas con y sin precio.
+
+**Cotización.** `POST /orders/quote` recibe `{items: [{product_id, lot_id?, lots}]}` y devuelve el desglose y el total sin crear nada. Usa el mismo cálculo que `create_order`, así que el costo que se muestra antes de publicar es el que se guarda.
+
+**Cálculo** (`app/modules/orders/pricing.py`, montos en pesos enteros):
+
+```
+subtotal        = lotes × precio del lote
+envío           = ceil(subtotal × tasa)        # estimación de ejemplo (SHIPPING_RATE_BPS, 1000 = 10 %)
+unidades        = lotes × unidades por lote    # es la meta de la línea
+precio unitario = ceil((subtotal + envío) / unidades)
+monto a pagar   = Σ unidades elegidas × precio unitario de su línea
+```
+
+Ejemplo: 2 lotes de 30 unidades a $90.000 → subtotal $180.000, envío $18.000, 60 unidades, **$3.300 por unidad**; quien toma 5 unidades paga $16.500.
+
+El precio unitario, el nombre y los datos del lote se guardan al crear el pedido (instantánea en `orders.items`), así que un cambio posterior del catálogo o de la tasa no altera pedidos existentes. En líneas con precio las cantidades son enteras.
+
+**Duración.** Un pedido con precio dura como máximo `ORDER_DURATION_DAYS` (7 por defecto): si no se indica `closing_at` se usa ese plazo, y uno más lejano es un 422. Debe ser igual o menor a la vigencia de la autorización del pago; confirmar el valor real con Transbank.
+
+## Estado de pago de la participación
+
+`ParticipantResponse.payment_status` (`PENDING`, `AUTHORIZED`, `CAPTURED`, `RELEASED`, `EXPIRED`, `FAILED`) acompaña a `status` (`ACTIVE` / `WITHDRAWN`). Se prepara para pagos con captura diferida de Webpay Plus: el monto se **autoriza** al pagar, se **captura** cuando el pedido se completa y se **libera** (sin reembolso) si el pedido se anula.
+
+Ocupan unidades del pedido las participaciones `ACTIVE` con pago `AUTHORIZED` o `CAPTURED`, y las `PENDING` cuya reserva (`reserved_until`) sigue vigente. Una reserva vencida libera las unidades y la persona puede volver a participar. Con `RESERVATION_MINUTES=0` (valor actual) la reserva no vence. Una participación con pago `AUTHORIZED` o `CAPTURED` no puede retirarse (409).
+
+**Aún no existe** el servicio de pagos: hoy todas las participaciones quedan en `PENDING`. La tabla `payments` (migración 0004) está creada y vacía, lista para esa integración.
 
 ## Reglas de negocio que el contrato garantiza
 

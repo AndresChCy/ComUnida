@@ -7,8 +7,10 @@ from app.shared.config import get_settings
 from app.shared.database import Base
 
 # Importar los modelos de TODOS los módulos registra sus tablas en Base.metadata.
+import app.modules.catalog.models  # noqa: F401
 import app.modules.communities.models  # noqa: F401
 import app.modules.orders.models  # noqa: F401
+import app.modules.payments.models  # noqa: F401
 
 config = context.config
 

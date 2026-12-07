@@ -19,6 +19,7 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://community:community@db:5432/community_shopping
       SEED_COMMUNITIES: "true"
+      SEED_CATALOG: "true"
       DEMO_USERS: "true"
       DEMO_ADMIN_USER_ID: 00000000-0000-4000-8000-000000000001
       DEMO_MEMBER_USER_ID: 00000000-0000-4000-8000-000000000002

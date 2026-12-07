@@ -9,6 +9,7 @@ from sqlalchemy import (
     JSON,
     Enum,
     ForeignKey,
+    Integer,
     Numeric,
     UniqueConstraint,
     Uuid,
@@ -24,6 +25,25 @@ class ParticipantStatus(StrEnum):
     WITHDRAWN = "WITHDRAWN"
 
 
+class ParticipantPaymentStatus(StrEnum):
+    """Estado del pago de una participación (pago con captura diferida).
+
+    PENDING     unidades reservadas, aún sin pago autorizado.
+    AUTHORIZED  el monto está retenido en la tarjeta, todavía no cobrado.
+    CAPTURED    el pedido se completó y el monto se cobró.
+    RELEASED    el pedido se anuló y se liberó la retención.
+    EXPIRED     la reserva venció sin pagar.
+    FAILED      el pago fue rechazado o falló.
+    """
+
+    PENDING = "PENDING"
+    AUTHORIZED = "AUTHORIZED"
+    CAPTURED = "CAPTURED"
+    RELEASED = "RELEASED"
+    EXPIRED = "EXPIRED"
+    FAILED = "FAILED"
+
+
 class OrderParticipant(Base):
     __tablename__ = "order_participants"
     __table_args__ = (
@@ -33,6 +53,7 @@ class OrderParticipant(Base):
             name="uq_order_participants_order_user"
         ),
         CheckConstraint("quantity > 0", name="quantity_positive"),
+        CheckConstraint("amount_due >= 0", name="amount_due_not_negative"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -79,4 +100,29 @@ class OrderParticipant(Base):
         default=ParticipantStatus.ACTIVE,
         server_default=ParticipantStatus.ACTIVE.value,
         nullable=False
+    )
+
+    payment_status: Mapped[ParticipantPaymentStatus] = mapped_column(
+        Enum(
+            ParticipantPaymentStatus,
+            name="participant_payment_status",
+            native_enum=False,
+            length=20,
+            create_constraint=True
+        ),
+        default=ParticipantPaymentStatus.PENDING,
+        server_default=ParticipantPaymentStatus.PENDING.value,
+        nullable=False
+    )
+
+    # Monto a pagar en pesos chilenos enteros. NULL en pedidos sin precios.
+    amount_due: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=True
+    )
+
+    # Hasta cuándo se reservan las unidades mientras la persona paga. NULL = sin vencimiento.
+    reserved_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True
     )

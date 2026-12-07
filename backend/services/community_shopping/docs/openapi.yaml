@@ -34,6 +34,7 @@ servers:
 tags:
   - name: System
   - name: Communities
+  - name: Catalog
   - name: Orders
 
 paths:
@@ -198,7 +199,81 @@ paths:
         "422": {$ref: "#/components/responses/Unprocessable"}
         "501": {$ref: "#/components/responses/NotImplementedYet"}
 
+  # ---------------------------------------------------------------- Catalog
+  /api/v1/products:
+    get:
+      tags: [Catalog]
+      operationId: list_products
+      summary: Listar los productos del catálogo
+      description: |
+        Solo productos activos, ordenados por categoría y nombre. `category`
+        filtra por categoría exacta y `q` busca en nombre y marca (sin
+        distinguir mayúsculas). Cada producto trae sus lotes disponibles. Sin
+        paginación.
+      parameters:
+        - name: category
+          in: query
+          required: false
+          schema: {type: [string, "null"]}
+        - name: q
+          in: query
+          required: false
+          schema: {type: [string, "null"]}
+      responses:
+        "200":
+          description: Productos activos (puede ser una lista vacía)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/ProductResponse"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+
+  /api/v1/products/{product_id}:
+    get:
+      tags: [Catalog]
+      operationId: get_product
+      summary: Obtener un producto del catálogo
+      description: 404 si no existe o está inactivo.
+      parameters:
+        - name: product_id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "200":
+          description: El producto
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProductResponse"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+
   # ----------------------------------------------------------------- Orders
+  /api/v1/orders/quote:
+    post:
+      tags: [Orders]
+      operationId: quote_order
+      summary: Calcular cuánto costaría un pedido (sin crearlo)
+      description: |
+        Cotización previa para mostrar el costo antes de publicar. Usa el mismo
+        cálculo que `create_order`, así que lo cotizado coincide con lo que se
+        guarda. No requiere usuario ni crea nada. 404 si algún producto no
+        existe o está inactivo.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/QuoteRequest"}
+      responses:
+        "200":
+          description: Desglose de precios por línea y total
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/QuoteResponse"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+
   /api/v1/orders:
     post:
       tags: [Orders]
@@ -210,6 +285,10 @@ paths:
         2. `community_id` existe y está activa, si no 404.
         3. `created_by` es miembro activo de la comunidad, si no 403.
         4. `closing_at`, si viene, es futura, si no 422 (`ErrorResponse`).
+        5. Cada línea con `lots` se resuelve contra el catálogo (404 si el
+           producto no existe o está inactivo). En pedidos con precio,
+           `closing_at` no puede superar `ORDER_DURATION_DAYS` desde ahora (422)
+           y, si no viene, se usa ese máximo.
 
         El pedido nace en estado `OPEN`. El creador NO queda inscrito como
         participante automáticamente.
@@ -330,10 +409,14 @@ paths:
         comunidad del pedido (403). Luego, ya con el pedido bloqueado para
         serializar participaciones simultáneas, todas con 409:
         1. El pedido debe estar abierto: estado `OPEN` y `closing_at` no vencida.
-        2. El usuario no puede tener ya una participación `ACTIVE`.
-        3. **Regla de la meta:** la suma de `quantity` de los participantes
-           `ACTIVE` más la solicitada no puede superar `goal_amount`. Igualarla
-           sí está permitido.
+        2. El usuario no puede tener ya una participación que ocupe unidades.
+        3. **Regla de la meta:** la suma de `quantity` de los participantes que
+           ocupan unidades más la solicitada no puede superar `goal_amount`.
+           Igualarla sí está permitido. Ocupan unidades los `ACTIVE` con pago
+           `AUTHORIZED` o `CAPTURED`, y los `PENDING` con reserva vigente.
+
+        En pedidos con precio las cantidades deben ser enteras (422 si no) y la
+        respuesta trae `amount_due`.
 
         Quien se retiró (`WITHDRAWN`) y vuelve a participar reutiliza su misma
         fila: el `id` se conserva, pasa a `ACTIVE` con la nueva `quantity` y se
@@ -358,6 +441,39 @@ paths:
         "501": {$ref: "#/components/responses/NotImplementedYet"}
 
   /api/v1/orders/{order_id}/participants/{user_id}:
+    patch:
+      tags: [Orders]
+      operationId: add_to_participation
+      summary: Sumar unidades a mi participación
+      description: |
+        Para quien ya participa y quiere llevar más unidades sin retirarse ni
+        volver a unirse. Las unidades enviadas **se suman** a las que ya tenía
+        (no las reemplazan), se validan contra lo que queda del pedido y
+        `amount_due` se recalcula sobre el total.
+
+        Errores: pedido, usuario o participación inexistente (404); no es
+        miembro de la comunidad (403); pedido cerrado, participación no activa
+        (retirada o con la reserva vencida), ya pagada
+        (`payment_status` `AUTHORIZED` o `CAPTURED`) o cantidad que supera lo
+        que queda (409); cantidades no enteras en pedidos con precio (422).
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+        - $ref: "#/components/parameters/UserId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ParticipantAdd"}
+      responses:
+        "200":
+          description: Participación con las unidades sumadas
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ParticipantResponse"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
     delete:
       tags: [Orders]
       operationId: leave_order
@@ -445,6 +561,23 @@ components:
     ParticipantStatus:
       type: string
       enum: [ACTIVE, WITHDRAWN]
+    ProductUnit:
+      type: string
+      enum: [UNIT, KG, G, L, ML]
+    ContentUnit:
+      type: string
+      enum: [G, ML]
+      description: Unidad del contenido de cada unidad (gramos o mililitros; 1 kg = 1000 G, 1 L = 1000 ML).
+    ParticipantPaymentStatus:
+      type: string
+      enum: [PENDING, AUTHORIZED, CAPTURED, RELEASED, EXPIRED, FAILED]
+      description: |
+        Estado del pago (captura diferida). `PENDING`: unidades reservadas sin
+        pago autorizado. `AUTHORIZED`: monto retenido, aún sin cobrar.
+        `CAPTURED`: cobrado al completarse el pedido. `RELEASED`: retención
+        liberada al anularse el pedido. `EXPIRED`: la reserva venció sin pagar.
+        `FAILED`: pago rechazado. Hoy solo se usa `PENDING`; el resto lo
+        escribirá el servicio de pagos.
     CommunityRole:
       type: string
       enum: [ADMIN, MEMBER]
@@ -557,18 +690,122 @@ components:
             `2026-12-01T18:00:00-03:00`) y ser futura.
     OrderItemCreate:
       type: object
-      required: [product_id, goal_amount, unit]
+      required: [product_id]
+      description: |
+        Línea de un pedido. **Con catálogo:** `product_id`, `lots` y, si el
+        producto se vende en varios lotes, `lot_id` (obligatorio en ese caso;
+        con un solo lote se usa ese). La unidad, las unidades por lote y el
+        precio los toma el servidor del catálogo, y
+        enviar `goal_amount` o `unit` junto con `lots` es un 422. **Legado (sin
+        precio):** `goal_amount` y `unit`. Todas las líneas de un pedido deben
+        tener precio, o ninguna.
       properties:
-        product_id: {type: string, minLength: 1, maxLength: 100, description: ID opaco; no se valida contra Catalog.}
+        product_id: {type: string, minLength: 1, maxLength: 100, description: Id de un producto del catálogo (o un ID opaco en líneas legadas).}
+        lots: {type: integer, minimum: 1, maximum: 10000, description: Cantidad de lotes que compra el pedido.}
+        lot_id: {type: [string, "null"], minLength: 1, maxLength: 120, description: Lote del catálogo que se compra. Solo se envía junto con `lots`.}
         goal_amount: {$ref: "#/components/schemas/AmountInput"}
         unit: {$ref: "#/components/schemas/UnitOfMeasure"}
     OrderItemResponse:
       type: object
       required: [product_id, goal_amount, unit]
+      description: |
+        Los campos de precio son `null` en líneas sin precio. Montos en pesos
+        enteros. `unit_price = ceil((subtotal + shipping_amount) / (lots × lot_units))`
+        y se guarda al crear el pedido (instantánea del catálogo y de la tasa de envío).
       properties:
         product_id: {type: string}
+        product_name: {type: [string, "null"], description: Nombre del producto al crear el pedido.}
         goal_amount: {$ref: "#/components/schemas/AmountOutput"}
         unit: {$ref: "#/components/schemas/UnitOfMeasure"}
+        lot_id: {type: [string, "null"], description: Lote del catálogo elegido al crear el pedido.}
+        content_amount: {type: [integer, "null"], description: Contenido de cada unidad (peso o volumen), entero en `content_unit`.}
+        content_unit: {type: [string, "null"], description: "`G` o `ML`."}
+        image_url: {type: [string, "null"], description: Imagen del producto al crear el pedido.}
+        lots: {type: [integer, "null"]}
+        lot_units: {type: [integer, "null"]}
+        lot_price: {type: [integer, "null"]}
+        subtotal: {type: [integer, "null"], description: lots × lot_price.}
+        shipping_amount: {type: [integer, "null"], description: Envío estimado de la línea (porcentaje del subtotal, hacia arriba).}
+        unit_price: {type: [integer, "null"], description: Lo que paga cada persona por unidad.}
+    ProductLotResponse:
+      type: object
+      required: [id, units, price, reference_unit_price, total_content]
+      properties:
+        id: {type: string}
+        units: {type: integer, description: Unidades que trae el lote.}
+        price: {type: integer, description: Precio del lote completo en pesos enteros.}
+        reference_unit_price: {type: integer, description: Precio por unidad sin envío (price ÷ units, hacia arriba). El precio final de un pedido incluye el envío.}
+        total_content: {type: [integer, "null"], description: Contenido total del lote (units × content_amount), en `content_unit` del producto; null si el producto no declara contenido.}
+    ProductResponse:
+      type: object
+      required: [id, name, brand, description, category, presentation, origin, barcode, shelf_life_days, storage, unit, content_amount, content_unit, image_url, lots]
+      description: |
+        Producto del catálogo con lo que interesa a quien compra. El precio
+        está en sus `lots`: se vende por lotes de N unidades. Hoy cada producto
+        tiene un lote, pero puede tener varios (por ejemplo de 30 y 40 unidades).
+      properties:
+        id: {type: string}
+        name: {type: string}
+        brand: {type: [string, "null"]}
+        description: {type: [string, "null"]}
+        category: {type: string}
+        presentation: {type: [string, "null"], description: "Cómo viene cada unidad, por ejemplo «Bolsa de 1 kg»."}
+        origin: {type: [string, "null"]}
+        barcode: {type: [string, "null"], description: Código de barras (EAN/UPC), si se conoce.}
+        shelf_life_days: {type: [integer, "null"], description: Duración aproximada desde la compra, en días.}
+        storage: {type: [string, "null"], description: Cómo almacenarlo.}
+        unit: {$ref: "#/components/schemas/ProductUnit"}
+        content_amount: {type: [integer, "null"], description: "Contenido de CADA unidad (peso o volumen), entero en `content_unit`. Ej.: 1000 con G = 1 kg por unidad."}
+        content_unit: {oneOf: [{$ref: "#/components/schemas/ContentUnit"}, {type: "null"}]}
+        image_url: {type: [string, "null"]}
+        lots:
+          type: array
+          items: {$ref: "#/components/schemas/ProductLotResponse"}
+    QuoteItemRequest:
+      type: object
+      required: [product_id, lots]
+      properties:
+        product_id: {type: string, minLength: 1, maxLength: 100}
+        lot_id: {type: [string, "null"], minLength: 1, maxLength: 120, description: Obligatorio si el producto tiene varios lotes.}
+        lots: {type: integer, minimum: 1, maximum: 10000}
+    QuoteRequest:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items: {$ref: "#/components/schemas/QuoteItemRequest"}
+    QuoteItemResponse:
+      type: object
+      required: [product_id, product_name, lot_id, unit, lots, lot_units, lot_price, total_units, subtotal, shipping_amount, total, unit_price]
+      properties:
+        product_id: {type: string}
+        product_name: {type: string}
+        lot_id: {type: string}
+        content_amount: {type: [integer, "null"], description: Contenido de cada unidad (peso o volumen).}
+        content_unit: {type: [string, "null"], description: "`G` o `ML`."}
+        unit: {$ref: "#/components/schemas/UnitOfMeasure"}
+        lots: {type: integer}
+        lot_units: {type: integer}
+        lot_price: {type: integer}
+        total_units: {type: integer, description: lots × lot_units; es la meta de la línea.}
+        subtotal: {type: integer}
+        shipping_amount: {type: integer}
+        total: {type: integer, description: subtotal + shipping_amount.}
+        unit_price: {type: integer, description: Lo que pagará cada persona por unidad.}
+    QuoteResponse:
+      type: object
+      required: [shipping_rate_bps, items, subtotal, shipping_amount, total]
+      properties:
+        shipping_rate_bps: {type: integer, description: Tasa de envío estimada en puntos base (1000 = 10 %).}
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/QuoteItemResponse"}
+        subtotal: {type: integer}
+        shipping_amount: {type: integer}
+        total: {type: integer}
     ParticipantItemCreate:
       type: object
       required: [product_id, quantity]
@@ -615,6 +852,9 @@ components:
         items:
           type: array
           items: {$ref: "#/components/schemas/OrderItemResponse"}
+        shipping_rate_bps:
+          type: [integer, "null"]
+          description: Tasa de envío estimada usada para los precios, en puntos base (1000 = 10 %). `null` sin precios.
         status: {$ref: "#/components/schemas/OrderStatus"}
         closing_at: {type: [string, "null"], format: date-time}
         created_at: {type: string, format: date-time}
@@ -631,9 +871,19 @@ components:
           type: array
           maxItems: 50
           items: {$ref: "#/components/schemas/ParticipantItemCreate"}
+    ParticipantAdd:
+      type: object
+      properties:
+        quantity:
+          allOf: [{$ref: "#/components/schemas/AmountInput"}]
+          description: Cantidad a sumar en pedidos legados de un solo producto.
+        items:
+          type: array
+          maxItems: 50
+          items: {$ref: "#/components/schemas/ParticipantItemCreate"}
     ParticipantResponse:
       type: object
-      required: [id, order_id, user_id, quantity, status, joined_at]
+      required: [id, order_id, user_id, quantity, status, payment_status, joined_at]
       properties:
         id: {type: string, format: uuid}
         order_id: {type: string, format: uuid}
@@ -643,6 +893,14 @@ components:
           type: array
           items: {$ref: "#/components/schemas/ParticipantItemResponse"}
         status: {$ref: "#/components/schemas/ParticipantStatus"}
+        payment_status: {$ref: "#/components/schemas/ParticipantPaymentStatus"}
+        amount_due:
+          type: [integer, "null"]
+          description: Lo que debe pagar, en pesos enteros (unidades × `unit_price` de cada línea). `null` en pedidos sin precios.
+        reserved_until:
+          type: [string, "null"]
+          format: date-time
+          description: Hasta cuándo se reservan sus unidades mientras paga. `null` = sin vencimiento.
         joined_at: {type: string, format: date-time}
 
     # --- Errores ------------------------------------------------------------------

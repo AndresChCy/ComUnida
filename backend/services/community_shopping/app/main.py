@@ -8,6 +8,8 @@ from app.modules.communities.api.routes import (
     router as communities_router,
     user_communities_router,
 )
+from app.modules.catalog.api.routes import router as catalog_router
+from app.modules.catalog.seed import seed_products
 from app.modules.communities.seed import seed_communities
 from app.modules.orders.api.routes import router as orders_router
 from app.shared.config import get_settings
@@ -24,9 +26,15 @@ from app.shared.exceptions import (
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Las tablas las crea Alembic (`alembic upgrade head`), no la aplicación.
-    if get_settings().seed_communities:
+    settings = get_settings()
+
+    if settings.seed_communities:
         with SessionLocal() as db:
             seed_communities(db)
+
+    if settings.seed_catalog:
+        with SessionLocal() as db:
+            seed_products(db)
 
     yield
 
@@ -84,4 +92,5 @@ def health():
 
 app.include_router(communities_router, prefix="/api/v1")
 app.include_router(user_communities_router, prefix="/api/v1")
+app.include_router(catalog_router, prefix="/api/v1")
 app.include_router(orders_router, prefix="/api/v1")

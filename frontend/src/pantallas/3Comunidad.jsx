@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Plus, ChevronRight, ShoppingBag, Package, MapPin, Calendar, CheckCircle2, Info } from 'lucide-react';
 import { apiGet, DEMO_USER_ID } from '../api';
-import { buscarProductoDemo } from '../catalogoDemo';
+import { formatCLP, nombreProducto } from '../precios';
 
 const PESTANAS = [
   { id: 'compras', etiqueta: 'Compras al por mayor' },
@@ -17,14 +17,9 @@ function ImagenConRespaldo({ src, alt, className, fallback = IMAGEN_COMUNIDAD })
   if (fallo) return <div className={`${className} bg-[#E1EFE6] flex items-center justify-center`}><Package className="w-10 h-10 text-[#2D5A43]/50"/></div>;
   return <img src={src || fallback} alt={alt} onError={() => setFallo(true)} className={`${className} object-cover`}/>;
 }
-function BarraProgreso({ porcentaje }) {
-  return <div className="w-full h-2 bg-stone-200 rounded-full overflow-hidden"><div className="h-full bg-[#2D5A43] rounded-full transition-all" style={{ width: `${Math.min(porcentaje, 100)}%` }}/></div>;
-}
 function CompraCard({ pedido, onVerPedido, compacta = false }) {
   const items = pedido.items || [];
-  const target = items.length ? items.reduce((sum, item) => sum + Number(item.goal_amount), 0) : Number(pedido.goal_amount || 0);
-  // const porcentaje = target > 0 ? Math.round((committed / target) * 100) : 0;
-  const resumen = items.length ? items.map((item) => buscarProductoDemo(item.product_id).nombre).join(', ') : `${pedido.goal_amount || 0} ${pedido.unit || ''}`;
+  const resumen = items.length ? items.map((item) => nombreProducto(item)).join(', ') : `${pedido.goal_amount || 0} ${pedido.unit || ''}`;
   const nombre = pedido.title || 'Pedido comunitario';
   if (compacta) return (
     <button type="button" onClick={() => onVerPedido(pedido)} className="w-full bg-white rounded-2xl border border-stone-200/80 shadow-sm p-4 flex items-center gap-4 text-left hover:border-[#2D5A43]/40 transition-colors cursor-pointer">
@@ -34,11 +29,11 @@ function CompraCard({ pedido, onVerPedido, compacta = false }) {
   );
   return (
     <div className="bg-white rounded-2xl border border-stone-200/80 shadow-sm overflow-hidden flex flex-col md:flex-row">
-      <ImagenConRespaldo src={pedido.image_url || pedido.imagen || IMAGEN_COMPRA} alt={nombre} className="w-full h-44 md:h-auto md:w-2/5" fallback={IMAGEN_COMPRA}/>
+      <ImagenConRespaldo src={pedido.image_url || pedido.items?.[0]?.image_url || pedido.imagen || IMAGEN_COMPRA} alt={nombre} className="w-full h-44 md:h-auto md:w-2/5" fallback={IMAGEN_COMPRA}/>
       <div className="p-5 md:p-6 space-y-4 flex-1">
         <div className="flex items-center justify-between gap-2"><span className="text-xs bg-[#E1EFE6] text-[#2D5A43] font-bold px-3 py-1 rounded-full">{pedido.status === 'OPEN' ? 'Abierto' : pedido.status || 'Pedido'}</span>{pedido.closing_at && <span className="text-xs text-stone-500 flex items-center gap-1"><Calendar className="w-3.5 h-3.5"/>Hasta {new Date(pedido.closing_at).toLocaleDateString('es-CL')}</span>}</div>
         <div className="space-y-1"><h3 className="font-serif font-bold text-2xl text-stone-900">{nombre}</h3><p className="text-xs text-stone-500">{resumen}</p><p className="text-xs text-stone-600">{pedido.description || 'Compra colectiva de la comunidad.'}</p></div>
-        {items.length > 0 && <div className="space-y-2">{items.map((item) => <div key={item.product_id} className="text-xs text-stone-600 flex justify-between gap-3"><span>{buscarProductoDemo(item.product_id).nombre}</span><strong className="text-stone-800">Meta: {item.goal_amount} {item.unit}</strong></div>)}</div>}
+        {items.length > 0 && <div className="space-y-2">{items.map((item) => <div key={item.product_id} className="text-xs text-stone-600 flex justify-between gap-3"><span>{nombreProducto(item)}</span><strong className="text-stone-800">{item.unit_price != null ? `${formatCLP(item.unit_price)} por unidad · ` : ''}Meta: {Number(item.goal_amount)} {item.unit}</strong></div>)}</div>}
         <button type="button" onClick={() => onVerPedido(pedido)} className="w-full bg-[#2D5A43] hover:bg-[#234734] text-white text-sm font-semibold py-3.5 rounded-full flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer"><ShoppingBag className="w-4 h-4"/>Ver compra y participar</button>
       </div>
     </div>

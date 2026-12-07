@@ -27,6 +27,7 @@ services:
       # Si la contraseña tiene caracteres especiales, debe ir codificada en la URL.
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-community}:${POSTGRES_PASSWORD:-community}@db:5432/${POSTGRES_DB:-community_shopping}
       SEED_COMMUNITIES: ${SEED_COMMUNITIES:-true}
+      SEED_CATALOG: ${SEED_CATALOG:-true}
     depends_on:
       db:
         condition: service_healthy

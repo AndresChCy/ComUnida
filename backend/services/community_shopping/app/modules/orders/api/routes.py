@@ -7,8 +7,11 @@ from app.modules.orders.schemas.order import (
     OrderCreate,
     OrderResponse,
     OrderStatusUpdate,
+    ParticipantAdd,
     ParticipantCreate,
     ParticipantResponse,
+    QuoteRequest,
+    QuoteResponse,
 )
 from app.modules.orders.services.order_service import OrderService
 from app.shared.schemas import error_responses
@@ -29,6 +32,20 @@ def create_order(
     service: OrderService = Depends(get_order_service)
 ):
     return service.create_order(data)
+
+
+@router.post(
+    "/orders/quote",
+    response_model=QuoteResponse,
+    operation_id="quote_order",
+    summary="Calcular cuánto costaría un pedido (sin crearlo)",
+    responses=error_responses(404)
+)
+def quote_order(
+    data: QuoteRequest,
+    service: OrderService = Depends(get_order_service)
+):
+    return service.quote(data)
 
 
 @router.get(
@@ -88,6 +105,22 @@ def join_order(
     service: OrderService = Depends(get_order_service)
 ):
     return service.join_order(order_id, data)
+
+
+@router.patch(
+    "/orders/{order_id}/participants/{user_id}",
+    response_model=ParticipantResponse,
+    operation_id="add_to_participation",
+    summary="Sumar unidades a mi participación",
+    responses=error_responses(403, 404, 409)
+)
+def add_to_participation(
+    order_id: UUID,
+    user_id: UUID,
+    data: ParticipantAdd,
+    service: OrderService = Depends(get_order_service)
+):
+    return service.add_to_participation(order_id, user_id, data)
 
 
 @router.get(

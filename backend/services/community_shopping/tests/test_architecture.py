@@ -7,6 +7,7 @@ y que lo hace de verdad al ejecutar operaciones.
 import ast
 from pathlib import Path
 
+from app.modules.catalog.public import CatalogPublic
 from app.modules.communities.public import CommunitiesPublic
 from app.modules.orders.services.order_service import OrderService
 from app.shared.database import Base
@@ -62,6 +63,10 @@ def test_orders_depends_on_communities_public_interface():
     annotations = OrderService.__init__.__annotations__
 
     assert annotations["communities"] is CommunitiesPublic
+
+
+def test_orders_depends_on_catalog_public_interface():
+    assert OrderService.__init__.__annotations__["catalog"] is CatalogPublic
 
 
 def test_orders_depends_on_users_client_contract():

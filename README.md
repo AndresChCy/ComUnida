@@ -1,6 +1,6 @@
 # ComUnida — entorno integrado de desarrollo
 
-Este paquete integra el frontend React/Vite con el servicio Community Shopping (FastAPI) y PostgreSQL. También incorpora líneas de productos de demostración mediante IDs opacos, a la espera del futuro microservicio Catalog.
+Este paquete integra el frontend React/Vite con el servicio Community Shopping (FastAPI) y PostgreSQL. Incluye un catálogo de productos con lotes y precios (módulo `catalog`), que más adelante podría pasar a un microservicio propio.
 
 ## Servicios y puertos
 
@@ -23,7 +23,7 @@ Desde la raíz del repositorio (donde está `compose.yaml`):
 docker compose up --build
 ```
 
-La API espera a que PostgreSQL esté saludable y ejecuta `alembic upgrade head` antes de iniciar. La migración `0003` agrega referencias de productos y cantidades por producto. El seed crea las comunidades de demostración.
+La API espera a que PostgreSQL esté saludable y ejecuta `alembic upgrade head` antes de iniciar. Las migraciones `0005` y `0006` crean el catálogo de productos y sus lotes. El seed crea las comunidades de demostración y, con `SEED_CATALOG=true`, el catálogo inicial.
 
 Abre: 
 
@@ -37,7 +37,7 @@ Para revisar los logs: `docker compose logs -f api frontend`. Para detener: `doc
 
 1. Entra a la aplicación. El frontend usa inicialmente el usuario ADMIN de demostración (`00000000-0000-4000-8000-000000000001`).
 2. Abre una comunidad de demostración y crea un pedido.
-3. Añade uno o más productos desde el catálogo local ficticio. Cada producto muestra un ID de referencia, una unidad, un precio referencial y una meta de cantidad.
+3. Añade uno o más productos del catálogo, mira su información (presentación, peso o volumen por unidad, origen) y elige cuántos lotes comprar. Mientras lo haces se muestra cuánto costará: subtotal, envío estimado (10 % de ejemplo), total y precio por unidad.
 4. Publica el pedido. En la vista del pedido aparecen las metas independientes por producto.
 5. Para probar como miembro, cambia `VITE_DEMO_USER_ID` en `compose.yaml` a `00000000-0000-4000-8000-000000000002` y recrea el contenedor frontend:
 
@@ -52,7 +52,7 @@ Si modificas `compose.yaml`, código del backend o dependencias del frontend, us
 
 ## Catálogo de demostración y futuro microservicio Catalog
 
-El archivo `frontend/src/catalogoDemo.js` contiene productos ficticios con IDs como `prod-demo-001`. Son datos locales exclusivamente visuales: nombre, marca, unidad y precio referencial. No se crea una tabla de productos ni se afirma que esos IDs existan en un catálogo real.
+El catálogo vive en las tablas `products` y `product_lots` (módulo `catalog`). Con `SEED_CATALOG=true` se cargan al arrancar ~22 productos, uno por tipo, en dos categorías: Comestibles y Hogar, con su presentación, contenido por unidad (peso o volumen), origen, duración y un lote con precio de referencia. Para ampliarlo, añade filas a `backend/services/community_shopping/app/modules/catalog/seed.py`: solo se agregan los productos que no existen. Precio por unidad = (precio del lote + envío) ÷ unidades del lote; cada persona paga unidades × precio por unidad.
 
 Orders persiste únicamente referencias opacas (`product_id`), meta (`goal_amount`) y unidad (`unit`) en `orders.items`. Las participaciones guardan cantidades por `product_id` en `order_participants.item_quantities`. No hay clave foránea ni llamada al futuro servicio Catalog. Cuando Catalog exista, el frontend podrá resolver los IDs mediante su API sin cambiar la idea del contrato de Orders.
 
