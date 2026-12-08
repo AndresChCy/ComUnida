@@ -1,0 +1,18 @@
+# Levanta solo el frontend en modo desarrollo:
+#   docker compose up --build
+# y abre http://localhost:5173
+services:
+  frontend:
+    build: .
+    container_name: comunida-frontend
+    ports:
+      - "5173:5173"
+    volumes:
+      # Monta el código para que los cambios se vean al instante (recarga automática).
+      - ./:/app
+      # Mantiene los node_modules del contenedor (Linux) separados de los de Windows.
+      - /app/node_modules
+    environment:
+      # En Windows/Docker Desktop los cambios en archivos montados no siempre se detectan;
+      # el modo "polling" revisa los archivos periódicamente para que la recarga funcione.
+      - CHOKIDAR_USEPOLLING=true
