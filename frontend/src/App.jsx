@@ -101,16 +101,26 @@ export default function App() {
             }}
             className="flex items-center gap-2.5 text-left cursor-pointer"
           >
-            <div className="w-9 h-9 rounded-xl bg-[#2D5A43] text-white font-serif font-bold text-lg flex items-center justify-center shadow-sm">
-              C
+            <div className="w-9 h-9 rounded-xl bg-[#191F8A] text-white font-serif font-bold text-lg flex items-center justify-center shadow-sm">
+              <svg 
+              xmlns="http://w3.org" 
+              viewBox="0 0 24 24" 
+              fill="none" 
+              stroke="currentColor" 
+              strokeWidth="2" 
+              strokeLinecap="round" 
+              strokeLinejoin="round" 
+              className="w-6 h-6"
+            >
+              <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" />
+              <path d="M3 6h18" />
+              <path d="M16 10a4 4 0 0 1-8 0" />
+            </svg>
             </div>
             <div>
-              <span className="font-serif text-xl font-bold text-[#2D5A43] tracking-tight block leading-none">
+              <b><span className="font-['Timmana',sans-serif] text-xl font-bold text-[#191F8A] tracking-tight block leading-none">
                 ComUnida
-              </span>
-              <span className="text-[10px] text-stone-400 font-medium tracking-wider uppercase">
-                El poder de ahorrar
-              </span>
+              </span></b>
             </div>
           </button>
 
@@ -120,7 +130,7 @@ export default function App() {
               onClick={() => setMenuPerfilAbierto((prev) => !prev)}
               className="flex items-center gap-2 bg-stone-50 hover:bg-stone-100 border border-stone-200 rounded-full pl-1.5 pr-3 py-1 transition-colors cursor-pointer"
             >
-              <div className="w-7 h-7 rounded-full bg-[#E1EFE6] text-[#2D5A43] font-bold text-xs flex items-center justify-center">
+              <div className="w-7 h-7 rounded-full bg-[#E1EFE6] text-[#191F8A] font-bold text-xs flex items-center justify-center">
                 {iniciales}
               </div>
               <span className="text-xs font-medium text-stone-700 hidden sm:inline">
@@ -144,9 +154,9 @@ export default function App() {
                     setMenuPerfilAbierto(false);
                     setPantalla('crear-comunidad');
                   }}
-                  className="w-full px-4 py-2.5 text-left text-xs text-stone-700 hover:bg-[#E1EFE6]/50 hover:text-[#2D5A43] flex items-center gap-2.5 font-medium transition-colors cursor-pointer"
+                  className="w-full px-4 py-2.5 text-left text-xs text-stone-700 hover:bg-[#E1EFE6]/50 hover:text-[#191F8A] flex items-center gap-2.5 font-medium transition-colors cursor-pointer"
                 >
-                  <Building2 className="w-4 h-4 text-[#2D5A43]" />
+                  <Building2 className="w-4 h-4 text-[#191F8A]" />
                   Solicitar crear nueva comunidad
                 </button>
 
@@ -240,7 +250,7 @@ function BarraVistaPrevia({ actual, onCambiar }) {
           type="button"
           onClick={() => onCambiar(v.id)}
           className={`px-2.5 py-1 rounded-full transition-colors cursor-pointer ${
-            actual === v.id ? 'bg-[#2D5A43] text-white font-bold' : 'text-stone-300 hover:bg-stone-800'
+            actual === v.id ? 'bg-[#191F8A] text-white font-bold' : 'text-stone-300 hover:bg-stone-800'
           }`}
         >
           {v.label}

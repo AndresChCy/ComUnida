@@ -59,10 +59,23 @@ export default function Auth({ onAutenticado }) {
     <div className="min-h-screen bg-[#F7F5F0] flex flex-col justify-center items-center px-4 py-8">
       <div className="w-full max-w-md space-y-6">
         <div className="text-center space-y-2">
-          <div className="w-12 h-12 rounded-2xl bg-[#2D5A43] text-white font-serif font-bold text-2xl flex items-center justify-center mx-auto shadow-sm">
-            C
+          <div className="w-12 h-12 rounded-2xl bg-[#191F8A] text-white flex items-center justify-center mx-auto shadow-sm">
+            <svg 
+              xmlns="http://w3.org" 
+              viewBox="0 0 24 24" 
+              fill="none" 
+              stroke="currentColor" 
+              strokeWidth="2" 
+              strokeLinecap="round" 
+              strokeLinejoin="round" 
+              className="w-6 h-6"
+            >
+              <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" />
+              <path d="M3 6h18" />
+              <path d="M16 10a4 4 0 0 1-8 0" />
+            </svg>
           </div>
-          <h1 className="font-serif text-3xl font-bold text-stone-900">ComUnida</h1>
+          <b> <h1 className="font-['Timmana',sans-serif] text-3xl font-bold text-stone-900"> ComUnida </h1> </b>
           <p className="text-xs text-stone-500">Compras colectivas privadas para edificios y barrios</p>
         </div>
 
@@ -72,7 +85,7 @@ export default function Auth({ onAutenticado }) {
               type="button"
               onClick={() => { setModo('login'); setError(''); }}
               className={`py-2 rounded-lg transition-all cursor-pointer ${
-                modo === 'login' ? 'bg-white text-[#2D5A43] shadow-sm' : 'text-stone-500'
+                modo === 'login' ? 'bg-white text-[#535BE0] shadow-sm' : 'text-stone-500'
               }`}
             >
               Iniciar sesión
@@ -81,7 +94,7 @@ export default function Auth({ onAutenticado }) {
               type="button"
               onClick={() => { setModo('registro'); setError(''); }}
               className={`py-2 rounded-lg transition-all cursor-pointer ${
-                modo === 'registro' ? 'bg-white text-[#2D5A43] shadow-sm' : 'text-stone-500'
+                modo === 'registro' ? 'bg-white text-[#535BE0] shadow-sm' : 'text-stone-500'
               }`}
             >
               Crear cuenta
@@ -99,7 +112,7 @@ export default function Auth({ onAutenticado }) {
                     value={nombre}
                     onChange={(e) => setNombre(e.target.value)}
                     placeholder="Ej. Camila Soto"
-                    className="w-full bg-stone-50 border border-stone-200 rounded-xl py-3 pl-10 pr-4 text-sm focus:outline-none focus:ring-2 focus:ring-[#2D5A43] focus:bg-white"
+                    className="w-full bg-stone-50 border border-stone-200 rounded-xl py-3 pl-10 pr-4 text-sm focus:outline-none focus:ring-2 focus:ring-[#535BE0] focus:bg-white"
                   />
                   <User className="w-4 h-4 text-stone-400 absolute left-3.5 top-3.5" />
                 </div>
@@ -115,7 +128,7 @@ export default function Auth({ onAutenticado }) {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="vecino@correo.cl"
-                  className="w-full bg-stone-50 border border-stone-200 rounded-xl py-3 pl-10 pr-4 text-sm focus:outline-none focus:ring-2 focus:ring-[#2D5A43] focus:bg-white"
+                  className="w-full bg-stone-50 border border-stone-200 rounded-xl py-3 pl-10 pr-4 text-sm focus:outline-none focus:ring-2 focus:ring-[#535BE0] focus:bg-white"
                 />
                 <Mail className="w-4 h-4 text-stone-400 absolute left-3.5 top-3.5" />
               </div>
@@ -130,7 +143,7 @@ export default function Auth({ onAutenticado }) {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full bg-stone-50 border border-stone-200 rounded-xl py-3 pl-10 pr-4 text-sm focus:outline-none focus:ring-2 focus:ring-[#2D5A43] focus:bg-white"
+                  className="w-full bg-stone-50 border border-stone-200 rounded-xl py-3 pl-10 pr-4 text-sm focus:outline-none focus:ring-2 focus:ring-[#535BE0] focus:bg-white"
                 />
                 <Lock className="w-4 h-4 text-stone-400 absolute left-3.5 top-3.5" />
               </div>
@@ -142,7 +155,7 @@ export default function Auth({ onAutenticado }) {
                   type="checkbox"
                   checked={aceptaPrivacidad}
                   onChange={(e) => setAceptaPrivacidad(e.target.checked)}
-                  className="mt-0.5 accent-[#2D5A43]"
+                  className="mt-0.5 accent-[#535BE0]"
                 />
                 <span>
                   Acepto el tratamiento mínimo de mis datos personales y el derecho a solicitar su eliminación total según la Ley de Protección de Datos.
@@ -158,7 +171,7 @@ export default function Auth({ onAutenticado }) {
 
             <button
               disabled={loading}
-              className="w-full bg-[#2D5A43] hover:bg-[#234734] disabled:bg-stone-300 text-white text-sm font-semibold py-3.5 rounded-full flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer"
+              className="w-full bg-[#535BE0] hover:bg-[#234734] disabled:bg-stone-300 text-white text-sm font-semibold py-3.5 rounded-full flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer"
             >
               {loading ? 'Verificando…' : modo === 'login' ? 'Ingresar' : 'Registrarme y continuar'}
               <ArrowRight className="w-4 h-4" />
@@ -169,16 +182,13 @@ export default function Auth({ onAutenticado }) {
             <button
               type="button"
               onClick={entrarModoDemo}
-              className="w-full bg-[#E1EFE6]/70 hover:bg-[#E1EFE6] text-[#2D5A43] text-xs font-bold py-2.5 rounded-full transition-colors cursor-pointer"
+              className="w-full bg-[#E1EFE6]/70 hover:bg-[#E1EFE6] text-[#535BE0] text-xs font-bold py-2.5 rounded-full transition-colors cursor-pointer"
             >
               Continuar con usuario de prueba ({DEMO_USER_ID.slice(0, 8)})
             </button>
           </div>
         </div>
 
-        <p className="flex items-center justify-center gap-1.5 text-[11px] text-stone-500">
-          <ShieldCheck className="w-4 h-4 text-[#2D5A43]" /> Autenticación aislada en microservicio Usuarios
-        </p>
       </div>
     </div>
   );

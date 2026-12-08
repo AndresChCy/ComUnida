@@ -74,7 +74,7 @@ export default function CrearComunidad({ onVolver, onCreada }) {
           <ArrowLeft className="w-5 h-5" />
         </button>
         <div>
-          <span className="text-xs tracking-wider uppercase font-bold text-[#2D5A43]">
+          <span className="text-xs tracking-wider uppercase font-bold text-[#535BE0]">
             ALTA PRIVADA • PASO {paso} DE 3
           </span>
           <h1 className="font-serif text-2xl font-bold text-stone-900">Solicitar nueva comunidad</h1>
@@ -84,7 +84,7 @@ export default function CrearComunidad({ onVolver, onCreada }) {
       {paso === 1 && (
         <div className="bg-white p-6 rounded-2xl border border-stone-200/80 shadow-sm space-y-4">
           <div className="flex items-center gap-2 border-b border-stone-100 pb-3">
-            <Building2 className="w-5 h-5 text-[#2D5A43]" />
+            <Building2 className="w-5 h-5 text-[#535BE0]" />
             <h2 className="font-serif font-bold text-lg text-stone-900">1. Datos del recinto y recepción</h2>
           </div>
 
@@ -95,7 +95,7 @@ export default function CrearComunidad({ onVolver, onCreada }) {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Ej. Comunidad Los Aromos"
-              className="w-full bg-stone-50 border border-stone-200 rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#2D5A43] focus:bg-white"
+              className="w-full bg-stone-50 border border-stone-200 rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#535BE0] focus:bg-white"
             />
           </label>
 
@@ -106,7 +106,7 @@ export default function CrearComunidad({ onVolver, onCreada }) {
               value={location}
               onChange={(e) => setLocation(e.target.value)}
               placeholder="Ej. Av. Chacabuco 920, Concepción"
-              className="w-full bg-stone-50 border border-stone-200 rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#2D5A43] focus:bg-white"
+              className="w-full bg-stone-50 border border-stone-200 rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#535BE0] focus:bg-white"
             />
           </label>
 
@@ -116,7 +116,7 @@ export default function CrearComunidad({ onVolver, onCreada }) {
               required
               value={horarioRecepcion}
               onChange={(e) => setHorarioRecepcion(e.target.value)}
-              className="w-full bg-stone-50 border border-stone-200 rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#2D5A43] focus:bg-white"
+              className="w-full bg-stone-50 border border-stone-200 rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#535BE0] focus:bg-white"
             />
           </label>
 
@@ -126,7 +126,7 @@ export default function CrearComunidad({ onVolver, onCreada }) {
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               rows="3"
-              className="w-full bg-stone-50 border border-stone-200 rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#2D5A43] focus:bg-white resize-none"
+              className="w-full bg-stone-50 border border-stone-200 rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#535BE0] focus:bg-white resize-none"
             />
           </label>
 
@@ -135,7 +135,7 @@ export default function CrearComunidad({ onVolver, onCreada }) {
           <button
             type="button"
             onClick={validarPaso1}
-            className="w-full bg-[#2D5A43] hover:bg-[#234734] text-white font-semibold py-3.5 rounded-full text-xs cursor-pointer"
+            className="w-full bg-[#535BE0] hover:bg-[#234734] text-white font-semibold py-3.5 rounded-full text-xs cursor-pointer"
           >
             Continuar a verificación de responsable
           </button>
@@ -145,7 +145,7 @@ export default function CrearComunidad({ onVolver, onCreada }) {
       {paso === 2 && (
         <div className="bg-white p-6 rounded-2xl border border-stone-200/80 shadow-sm space-y-4">
           <div className="flex items-center gap-2 border-b border-stone-100 pb-3">
-            <ShieldCheck className="w-5 h-5 text-[#2D5A43]" />
+            <ShieldCheck className="w-5 h-5 text-[#535BE0]" />
             <h2 className="font-serif font-bold text-lg text-stone-900">2. Validación de vínculo y responsabilidad</h2>
           </div>
 
@@ -176,7 +176,7 @@ export default function CrearComunidad({ onVolver, onCreada }) {
               value={unidadResponsable}
               onChange={(e) => setUnidadResponsable(e.target.value)}
               placeholder="Ej. Depto 504 - Torre B"
-              className="w-full bg-stone-50 border border-stone-200 rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#2D5A43] focus:bg-white"
+              className="w-full bg-stone-50 border border-stone-200 rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#535BE0] focus:bg-white"
             />
           </label>
 
@@ -185,7 +185,7 @@ export default function CrearComunidad({ onVolver, onCreada }) {
               type="checkbox"
               checked={confirmaConserjeria}
               onChange={(e) => setConfirmaConserjeria(e.target.checked)}
-              className="mt-0.5 accent-[#2D5A43]"
+              className="mt-0.5 accent-[#535BE0]"
             />
             <span>
               Confirmo que el punto de entrega cuenta con autorización para recibir compras consolidadas en el horario declarado.
@@ -197,7 +197,7 @@ export default function CrearComunidad({ onVolver, onCreada }) {
               type="checkbox"
               checked={aceptaResponsabilidad}
               onChange={(e) => setAceptaResponsabilidad(e.target.checked)}
-              className="mt-0.5 accent-[#2D5A43]"
+              className="mt-0.5 accent-[#535BE0]"
             />
             <span>Asumo el rol de coordinador inicial y el resguardo del código privado de invitación.</span>
           </label>
@@ -216,7 +216,7 @@ export default function CrearComunidad({ onVolver, onCreada }) {
               type="button"
               disabled={saving}
               onClick={crearComunidadVerificada}
-              className="flex-1 bg-[#2D5A43] hover:bg-[#234734] disabled:bg-stone-300 text-white font-semibold py-3.5 rounded-full text-xs cursor-pointer"
+              className="flex-1 bg-[#535BE0] hover:bg-[#234734] disabled:bg-stone-300 text-white font-semibold py-3.5 rounded-full text-xs cursor-pointer"
             >
               {saving ? 'Creando comunidad…' : 'Verificar y crear comunidad privada'}
             </button>
@@ -226,24 +226,24 @@ export default function CrearComunidad({ onVolver, onCreada }) {
 
       {paso === 3 && comunidadCreada && (
         <div className="bg-white p-6 sm:p-8 rounded-2xl border border-stone-200/80 shadow-sm text-center space-y-5">
-          <CheckCircle2 className="w-12 h-12 text-[#2D5A43] mx-auto" />
+          <CheckCircle2 className="w-12 h-12 text-[#535BE0] mx-auto" />
           <div className="space-y-1">
             <h2 className="font-serif text-2xl font-bold text-stone-900">Comunidad privada activada</h2>
             <p className="text-xs text-stone-600">Comparte este código o QR únicamente con vecinos de tu comunidad.</p>
           </div>
           <div className="bg-[#F7F5F0] border border-stone-200 rounded-2xl p-5 max-w-xs mx-auto space-y-3">
             <div className="w-32 h-32 bg-white rounded-xl border border-stone-200 mx-auto flex items-center justify-center">
-              <QrCode className="w-20 h-20 text-[#2D5A43]" />
+              <QrCode className="w-20 h-20 text-[#535BE0]" />
             </div>
             <div>
               <span className="text-[10px] uppercase tracking-wider text-stone-400 font-bold block">Código único</span>
-              <span className="font-mono text-xl font-bold text-[#2D5A43]">{codigoMostrado}</span>
+              <span className="font-mono text-xl font-bold text-[#535BE0]">{codigoMostrado}</span>
             </div>
           </div>
           <button
             type="button"
             onClick={() => onCreada(comunidadCreada)}
-            className="w-full bg-[#2D5A43] hover:bg-[#234734] text-white font-semibold py-3.5 rounded-full text-xs cursor-pointer"
+            className="w-full bg-[#535BE0] hover:bg-[#234734] text-white font-semibold py-3.5 rounded-full text-xs cursor-pointer"
           >
             Ir a {comunidadCreada.name}
           </button>

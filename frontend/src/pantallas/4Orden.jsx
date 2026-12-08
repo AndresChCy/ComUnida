@@ -75,7 +75,7 @@ export default function Orden({ comunidad, onVolver, onCreado }) {
       <div className="flex items-center gap-4 bg-white p-4 md:p-6 rounded-2xl border border-stone-200/80 shadow-sm">
         <button type="button" onClick={onVolver} className="p-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 transition-colors cursor-pointer" title="Volver"><ArrowLeft className="w-5 h-5"/></button>
         <div>
-          <span className="text-xs tracking-wider uppercase font-bold text-[#2D5A43]">{comunidad?.name || 'COMUNIDAD'} • PEDIDO COMUNITARIO</span>
+          <span className="text-xs tracking-wider uppercase font-bold text-[#535BE0]">{comunidad?.name || 'COMUNIDAD'} • PEDIDO COMUNITARIO</span>
           <h1 className="font-serif text-2xl md:text-3xl font-bold text-stone-900 leading-tight">Juntar compras al por mayor</h1>
         </div>
       </div>
@@ -86,12 +86,12 @@ export default function Orden({ comunidad, onVolver, onCreado }) {
             <h3 className="font-serif font-bold text-base text-stone-900 border-b border-stone-100 pb-2">Información general</h3>
             <label className="block space-y-1.5 text-xs">
               <span className="font-semibold text-stone-700">Nombre del pedido comunitario *</span>
-              <input value={tituloAutomatico ?? title} readOnly={tituloAutomatico != null} onChange={(e) => setTitle(e.target.value)} placeholder="Ej. Despensa compartida" className="w-full bg-stone-50 border border-stone-200 rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#2D5A43] focus:bg-white read-only:text-stone-500"/>
+              <input value={tituloAutomatico ?? title} readOnly={tituloAutomatico != null} onChange={(e) => setTitle(e.target.value)} placeholder="Ej. Despensa compartida" className="w-full bg-stone-50 border border-stone-200 rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#535BE0] focus:bg-white read-only:text-stone-500"/>
               <span className="block text-[11px] text-stone-400">El pedido se llama como el producto elegido.</span>
             </label>
             <label className="block space-y-1.5 text-xs">
               <span className="font-semibold text-stone-700">Descripción</span>
-              <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows="4" placeholder="Detalles del pedido o proveedor..." className="w-full bg-stone-50 border border-stone-200 rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#2D5A43] focus:bg-white resize-none"/>
+              <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows="4" placeholder="Detalles del pedido o proveedor..." className="w-full bg-stone-50 border border-stone-200 rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#535BE0] focus:bg-white resize-none"/>
             </label>
             <label className="block space-y-1.5 text-xs">
               <span className="font-semibold text-stone-700">Fecha y hora límite (opcional)</span>
@@ -104,7 +104,7 @@ export default function Orden({ comunidad, onVolver, onCreado }) {
         <div className="space-y-5 lg:col-span-2 flex flex-col">
           <div className="bg-white p-5 rounded-2xl border border-stone-200/80 shadow-sm space-y-4">
             <div className="flex justify-between items-center border-b border-stone-100 pb-3">
-              <div className="flex items-center gap-2"><Package className="w-5 h-5 text-[#2D5A43]"/><h3 className="font-serif font-bold text-lg text-stone-900">Producto del pedido</h3></div>
+              <div className="flex items-center gap-2"><Package className="w-5 h-5 text-[#535BE0]"/><h3 className="font-serif font-bold text-lg text-stone-900">Producto del pedido</h3></div>
             </div>
             {cargandoCatalogo && <p className="text-sm text-stone-500">Cargando catálogo…</p>}
             {errorCatalogo && <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">No se pudo cargar el catálogo: {errorCatalogo}</p>}
@@ -122,7 +122,7 @@ export default function Orden({ comunidad, onVolver, onCreado }) {
                     {product?.image_url && <img src={product.image_url} alt={product.name} className="w-full h-40 object-cover rounded-xl"/>}
                     <div className="pr-6">
                       <span className="text-[10px] text-stone-400 font-semibold uppercase block">Producto</span>
-                      <select value={item.product_id} onChange={(e) => updateItem(index, { product_id: e.target.value, lot_id: productos.find((p) => p.id === e.target.value).lots[0].id })} className="w-full mt-1 font-bold text-stone-800 text-sm bg-transparent border-b border-stone-300 pb-2 focus:outline-none focus:border-[#2D5A43]">
+                      <select value={item.product_id} onChange={(e) => updateItem(index, { product_id: e.target.value, lot_id: productos.find((p) => p.id === e.target.value).lots[0].id })} className="w-full mt-1 font-bold text-stone-800 text-sm bg-transparent border-b border-stone-300 pb-2 focus:outline-none focus:border-[#535BE0]">
                         {categorias.map((categoria) => (
                           <optgroup key={categoria} label={categoria}>
                             {productos.filter((p) => p.category === categoria && (p.id === item.product_id || !items.some((line) => line.product_id === p.id))).map((p) => (
@@ -139,7 +139,7 @@ export default function Orden({ comunidad, onVolver, onCreado }) {
                         {product.lots.length > 1 && (
                           <label className="block">
                             <span className="text-[10px] text-stone-400 block">Lote</span>
-                            <select value={lote.id} onChange={(e) => updateItem(index, { lot_id: e.target.value })} className="w-full bg-transparent border-b border-stone-300 pb-1 text-xs font-semibold focus:outline-none focus:border-[#2D5A43]">
+                            <select value={lote.id} onChange={(e) => updateItem(index, { lot_id: e.target.value })} className="w-full bg-transparent border-b border-stone-300 pb-1 text-xs font-semibold focus:outline-none focus:border-[#535BE0]">
                               {product.lots.map((l) => <option key={l.id} value={l.id}>{formatNumber(l.units)} unidades · {formatCLP(l.price)}</option>)}
                             </select>
                           </label>
@@ -152,7 +152,7 @@ export default function Orden({ comunidad, onVolver, onCreado }) {
                     <div className="grid grid-cols-2 gap-2 text-xs pt-1">
                       <label>
                         <span className="text-[10px] text-stone-400 block">Lotes a comprar *</span>
-                        <input required type="number" inputMode="numeric" min="1" max={LOTES_MAX} step="1" value={item.lots} onKeyDown={(e) => { if (['.', ',', 'e', 'E', '+', '-'].includes(e.key)) e.preventDefault(); }} onChange={(e) => { if (/^\d{0,5}$/.test(e.target.value)) updateItem(index, { lots: e.target.value.replace(/^0+(?=\d)/, '') }); }} className="w-full mt-1 bg-transparent border-b border-stone-300 pb-1 text-sm font-semibold focus:outline-none focus:border-[#2D5A43]"/>
+                        <input required type="number" inputMode="numeric" min="1" max={LOTES_MAX} step="1" value={item.lots} onKeyDown={(e) => { if (['.', ',', 'e', 'E', '+', '-'].includes(e.key)) e.preventDefault(); }} onChange={(e) => { if (/^\d{0,5}$/.test(e.target.value)) updateItem(index, { lots: e.target.value.replace(/^0+(?=\d)/, '') }); }} className="w-full mt-1 bg-transparent border-b border-stone-300 pb-1 text-sm font-semibold focus:outline-none focus:border-[#535BE0]"/>
                       </label>
                       <div>
                         <span className="text-[10px] text-stone-400 block">Unidades del pedido</span>
@@ -166,7 +166,7 @@ export default function Orden({ comunidad, onVolver, onCreado }) {
           </div>
 
           <div className="bg-white p-5 rounded-2xl border border-stone-200/80 shadow-sm space-y-4">
-            <div className="flex items-center gap-2 border-b border-stone-100 pb-3"><ShoppingBag className="w-5 h-5 text-[#2D5A43]"/><h3 className="font-serif font-bold text-lg text-stone-900">Cuánto costará</h3></div>
+            <div className="flex items-center gap-2 border-b border-stone-100 pb-3"><ShoppingBag className="w-5 h-5 text-[#535BE0]"/><h3 className="font-serif font-bold text-lg text-stone-900">Cuánto costará</h3></div>
             {!lineasListas && <p className="text-sm text-stone-500">Elige un producto y una cantidad entera de lotes para ver el costo.</p>}
             {lineasListas && errorCotizacion && <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">No se pudo calcular el costo: {errorCotizacion}</p>}
             {lineasListas && !errorCotizacion && !cotizacion && <p className="text-sm text-stone-500">Calculando el costo…</p>}
@@ -177,14 +177,14 @@ export default function Orden({ comunidad, onVolver, onCreado }) {
                     <div key={line.product_id} className="py-3 space-y-1.5 text-xs">
                       <div className="flex justify-between gap-3"><span className="font-semibold text-sm text-stone-900">{line.product_name}</span><strong className="text-sm text-stone-900">{formatCLP(line.total)}</strong></div>
                       <p className="text-stone-500">{line.lots} {line.lots === 1 ? 'lote' : 'lotes'} × {formatCLP(line.lot_price)} = {formatCLP(line.subtotal)} · envío estimado {formatCLP(line.shipping_amount)} · {formatNumber(line.total_units)} {etiquetaUnidad(line.unit)}{line.content_amount != null && ` (${formatContenido(line.content_amount * line.total_units, line.content_unit)} en total)`}</p>
-                      <p className="text-[#2D5A43] font-semibold">Cada persona paga {formatCLP(line.unit_price)} por unidad{line.content_amount != null && ` de ${formatContenido(line.content_amount, line.content_unit)}`} que se lleve.</p>
+                      <p className="text-[#535BE0] font-semibold">Cada persona paga {formatCLP(line.unit_price)} por unidad{line.content_amount != null && ` de ${formatContenido(line.content_amount, line.content_unit)}`} que se lleve.</p>
                     </div>
                   ))}
                 </div>
                 <dl className="space-y-1.5 text-sm border-t border-stone-100 pt-3">
                   <div className="flex justify-between"><dt className="text-stone-500">Productos</dt><dd className="text-stone-800">{formatCLP(cotizacion.subtotal)}</dd></div>
                   <div className="flex justify-between"><dt className="text-stone-500">Envío estimado ({cotizacion.shipping_rate_bps / 100}%)</dt><dd className="text-stone-800">{formatCLP(cotizacion.shipping_amount)}</dd></div>
-                  <div className="flex justify-between font-bold text-base"><dt className="text-stone-900">Total del pedido</dt><dd className="text-[#2D5A43]">{formatCLP(cotizacion.total)}</dd></div>
+                  <div className="flex justify-between font-bold text-base"><dt className="text-stone-900">Total del pedido</dt><dd className="text-[#535BE0]">{formatCLP(cotizacion.total)}</dd></div>
                 </dl>
                 <p className="text-[11px] text-stone-400 leading-relaxed">Precio por unidad = (precio del lote + envío) ÷ unidades del lote. El envío es una estimación de ejemplo y se reparte entre todas las unidades; cada integrante paga solo las unidades que se lleve.</p>
               </>
@@ -193,7 +193,7 @@ export default function Orden({ comunidad, onVolver, onCreado }) {
 
           <div className="bg-white p-5 rounded-2xl border border-stone-200/80 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
             <p className="text-xs text-stone-500">Los integrantes de tu comunidad podrán sumar unidades hasta completar la meta de cada producto.</p>
-            <button disabled={saving || !comunidad?.id || !cotizacion} className="w-full md:w-auto bg-[#2D5A43] hover:bg-[#234734] disabled:bg-stone-300 text-white font-semibold px-8 py-3.5 rounded-full shadow-md transition-all text-xs whitespace-nowrap cursor-pointer">
+            <button disabled={saving || !comunidad?.id || !cotizacion} className="w-full md:w-auto bg-[#535BE0] hover:bg-[#234734] disabled:bg-stone-300 text-white font-semibold px-8 py-3.5 rounded-full shadow-md transition-all text-xs whitespace-nowrap cursor-pointer">
               {saving ? 'Guardando…' : 'Publicar pedido comunitario'}
             </button>
           </div>
