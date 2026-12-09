@@ -93,13 +93,21 @@ El precio unitario, el nombre y los datos del lote se guardan al crear el pedido
 
 **Duración.** Un pedido con precio dura como máximo `ORDER_DURATION_DAYS` (7 por defecto): si no se indica `closing_at` se usa ese plazo, y uno más lejano es un 422. Debe ser igual o menor a la vigencia de la autorización del pago; confirmar el valor real con Transbank.
 
-## Estado de pago de la participación
+## Pagos (Webpay Plus, pago inmediato)
 
-`ParticipantResponse.payment_status` (`PENDING`, `AUTHORIZED`, `CAPTURED`, `RELEASED`, `EXPIRED`, `FAILED`) acompaña a `status` (`ACTIVE` / `WITHDRAWN`). Se prepara para pagos con captura diferida de Webpay Plus: el monto se **autoriza** al pagar, se **captura** cuando el pedido se completa y se **libera** (sin reembolso) si el pedido se anula.
+`ParticipantResponse.payment_status` (`PENDING`, `AUTHORIZED`, `CAPTURED`, `RELEASED`, `EXPIRED`, `FAILED`) acompaña a `status` (`ACTIVE` / `WITHDRAWN`). El pago es **inmediato**: se cobra al pagar y pasa a `CAPTURED`. `AUTHORIZED` y `RELEASED` son de la captura diferida y hoy no se usan.
 
-Ocupan unidades del pedido las participaciones `ACTIVE` con pago `AUTHORIZED` o `CAPTURED`, y las `PENDING` cuya reserva (`reserved_until`) sigue vigente. Una reserva vencida libera las unidades y la persona puede volver a participar. Con `RESERVATION_MINUTES=0` (valor actual) la reserva no vence. Una participación con pago `AUTHORIZED` o `CAPTURED` no puede retirarse (409).
+**Flujo.** `POST /payments` (`start_payment`) crea la transacción en el entorno de integración de Transbank y devuelve `url` y `token`; el navegador envía `token_ws` a esa `url` por POST y la persona paga allí. Transbank devuelve al navegador a `GET|POST /api/v1/payments/return` (ruta fuera del contrato JSON: confirma el pago y redirige al frontend con `?pago=aprobado|rechazado|cancelado|expirado|error&pedido=<id>`). El retorno es idempotente.
 
-**Aún no existe** el servicio de pagos: hoy todas las participaciones quedan en `PENDING`. La tabla `payments` (migración 0004) está creada y vacía, lista para esa integración.
+**Qué se cobra.** Lo que falta pagar: `amount_due` + `pending_amount` − `amount_paid`. Quien aún no pagó paga el total de sus unidades. Quien ya pagó y suma unidades (`PATCH` de la participación) deja esas unidades **apartadas** en `pending_items` y paga solo la diferencia en un segundo pago; las unidades no se incorporan hasta que ese pago se apruebe. Si falla, se cancela o vence, se liberan.
+
+**Reserva.** Ocupan unidades las participaciones `ACTIVE` con pago `AUTHORIZED`/`CAPTURED` (no vencen), las `PENDING` cuya reserva (`reserved_until`) sigue vigente y las unidades extra apartadas vigentes. Al iniciar un pago se apartan por `PAYMENT_HOLD_MINUTES` (10 por defecto); `RESERVATION_MINUTES` rige desde que la persona se une (en Docker Compose, 10). Una reserva vencida libera las unidades y la persona puede volver a participar. Una participación pagada no puede retirarse (409).
+
+**Concurrencia.** Unirse, sumar unidades, iniciar un pago y registrar su resultado bloquean la fila del pedido (`SELECT ... FOR UPDATE`): si otra persona lo está modificando, la solicitud espera su turno y después recalcula lo que queda.
+
+**Pedido vencido.** Con pago inmediato no hay liberación ni reembolso automáticos: si el pedido vence sin completarse solo se muestra su estado. Las unidades pagadas siguen siendo de quien las pagó hasta que se cancele la compra.
+
+**Entorno.** Por defecto usa el entorno de integración de Transbank (`TRANSBANK_BASE_URL`, `TRANSBANK_COMMERCE_CODE`, `TRANSBANK_API_SECRET`, con las credenciales públicas de prueba), `PUBLIC_API_URL` (adonde Transbank devuelve al navegador) y `FRONTEND_URL` (adonde se lo redirige). Si Transbank no responde, `POST /payments` da 502.
 
 ## Reglas de negocio que el contrato garantiza
 

@@ -21,11 +21,11 @@ from app.shared.database import Base
 
 
 class PaymentStatus(StrEnum):
-    CREATED = "CREATED"          # transacción creada en Transbank, sin autorizar
-    AUTHORIZED = "AUTHORIZED"    # monto retenido en la tarjeta (sin cobrar)
-    CAPTURED = "CAPTURED"        # monto cobrado
-    RELEASED = "RELEASED"        # retención liberada (pedido anulado)
-    FAILED = "FAILED"            # rechazado, anulado por el usuario o con error
+    CREATED = "CREATED"          # transacción creada en Transbank, esperando el pago
+    AUTHORIZED = "AUTHORIZED"    # retenido, sin cobrar (captura diferida; no se usa hoy)
+    CAPTURED = "CAPTURED"        # pago aprobado y cobrado (pago inmediato)
+    RELEASED = "RELEASED"        # retención liberada (captura diferida; no se usa hoy)
+    FAILED = "FAILED"            # rechazado, cancelado por la persona, vencido o con error
 
 
 # Estados en los que un pago "sigue vivo" para su participación.
@@ -37,24 +37,25 @@ LIVE_STATUSES = (
 
 
 class Payment(Base):
-    """Un intento de pago de una participación (Webpay Plus, captura diferida).
+    """Un intento de pago de una participación (Webpay Plus, pago inmediato).
 
-    Solo es el registro: la integración con Transbank aún no existe. Las
-    referencias a pedido y participación son claves foráneas a nivel de base de
-    datos, no imports entre módulos.
+    Una participación puede tener varios pagos aprobados (el primero y los de
+    unidades extra), pero solo uno en curso a la vez. Las referencias a pedido
+    y participación son claves foráneas a nivel de base de datos, no imports
+    entre módulos.
     """
 
     __tablename__ = "payments"
     __table_args__ = (
         CheckConstraint("amount > 0", name="amount_positive"),
-        # Una participación solo puede tener un pago vivo a la vez; los
-        # intentos fallidos o liberados quedan como historial.
+        # Una participación solo puede tener un pago en curso (CREATED) a la
+        # vez; los aprobados y los fallidos quedan como historial.
         Index(
-            "uq_payments_participant_live",
+            "uq_payments_participant_open",
             "participant_id",
             unique=True,
-            postgresql_where=text("status IN ('CREATED', 'AUTHORIZED', 'CAPTURED')"),
-            sqlite_where=text("status IN ('CREATED', 'AUTHORIZED', 'CAPTURED')"),
+            postgresql_where=text("status = 'CREATED'"),
+            sqlite_where=text("status = 'CREATED'"),
         ),
     )
 

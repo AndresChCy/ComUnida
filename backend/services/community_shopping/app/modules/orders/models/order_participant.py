@@ -26,12 +26,14 @@ class ParticipantStatus(StrEnum):
 
 
 class ParticipantPaymentStatus(StrEnum):
-    """Estado del pago de una participación (pago con captura diferida).
+    """Estado del pago de una participación.
 
-    PENDING     unidades reservadas, aún sin pago autorizado.
-    AUTHORIZED  el monto está retenido en la tarjeta, todavía no cobrado.
-    CAPTURED    el pedido se completó y el monto se cobró.
-    RELEASED    el pedido se anuló y se liberó la retención.
+    Hoy el pago es inmediato (Webpay Plus): al aprobarse pasa a CAPTURED.
+
+    PENDING     unidades reservadas, aún sin pagar.
+    AUTHORIZED  reservado para captura diferida (no se usa con pago inmediato).
+    CAPTURED    el monto se cobró.
+    RELEASED    el pedido se anuló y se liberó el monto (captura diferida).
     EXPIRED     la reserva venció sin pagar.
     FAILED      el pago fue rechazado o falló.
     """
@@ -54,6 +56,7 @@ class OrderParticipant(Base):
         ),
         CheckConstraint("quantity > 0", name="quantity_positive"),
         CheckConstraint("amount_due >= 0", name="amount_due_not_negative"),
+        CheckConstraint("amount_paid >= 0", name="amount_paid_not_negative"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -120,6 +123,19 @@ class OrderParticipant(Base):
         Integer,
         nullable=True
     )
+
+    # Lo que la persona ya pagó, en pesos enteros (suma de sus pagos aprobados).
+    amount_paid: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0"
+    )
+
+    # Unidades extra de quien ya pagó, apartadas hasta que se apruebe su segundo
+    # pago (misma forma que item_quantities) y lo que costarán. NULL = ninguna.
+    pending_items: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
+    pending_amount: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     # Hasta cuándo se reservan las unidades mientras la persona paga. NULL = sin vencimiento.
     reserved_until: Mapped[datetime | None] = mapped_column(

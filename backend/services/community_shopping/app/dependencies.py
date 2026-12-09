@@ -10,8 +10,12 @@ from sqlalchemy.orm import Session
 
 from app.modules.catalog.public import CatalogPublic
 from app.modules.communities.public import CommunitiesPublic
+from app.modules.orders.public import OrdersPublic
 from app.modules.orders.repositories.order_repository import OrderRepository
 from app.modules.orders.services.order_service import OrderService
+from app.modules.payments.repositories.payment_repository import PaymentRepository
+from app.modules.payments.services.payment_service import PaymentService
+from app.modules.payments.transbank import HttpTransbankClient, TransbankClient
 from uuid import UUID
 
 from app.shared.config import get_settings
@@ -68,4 +72,44 @@ def get_order_service(
         shipping_rate_bps=settings.shipping_rate_bps,
         reservation_minutes=settings.reservation_minutes,
         order_duration_days=settings.order_duration_days,
+        payment_hold_minutes=settings.payment_hold_minutes,
+    )
+
+
+# --- Payments ---------------------------------------------------------------
+
+def get_orders_public(
+    service: OrderService = Depends(get_order_service),
+) -> OrdersPublic:
+    return OrdersPublic(service)
+
+
+def get_transbank_client() -> TransbankClient:
+    settings = get_settings()
+
+    return HttpTransbankClient(
+        settings.transbank_base_url,
+        settings.transbank_commerce_code,
+        settings.transbank_api_secret,
+    )
+
+
+def get_payment_repository(db: Session = Depends(get_db)) -> PaymentRepository:
+    return PaymentRepository(db)
+
+
+def get_payment_service(
+    repository: PaymentRepository = Depends(get_payment_repository),
+    orders: OrdersPublic = Depends(get_orders_public),
+    transbank: TransbankClient = Depends(get_transbank_client),
+) -> PaymentService:
+    settings = get_settings()
+
+    return PaymentService(
+        repository,
+        orders,
+        transbank,
+        return_url=f"{settings.public_api_url}/api/v1/payments/return",
+        frontend_url=settings.frontend_url,
+        commerce_code=settings.transbank_commerce_code,
     )

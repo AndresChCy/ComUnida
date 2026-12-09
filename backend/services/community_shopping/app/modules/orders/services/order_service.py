@@ -47,6 +47,25 @@ def _as_utc(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
 
 
+def _quantity_text(value: Decimal) -> str:
+    return str(int(value)) if value == value.to_integral_value() else format(value.normalize(), "f")
+
+
+def _merge_lines(base: list[dict] | None, extra: list[dict] | None) -> list[dict]:
+    """Suma dos listas de líneas {product_id, quantity} por producto."""
+    totals: dict[str, Decimal] = {}
+
+    for line in [*(base or []), *(extra or [])]:
+        totals[line["product_id"]] = totals.get(line["product_id"], Decimal("0")) + Decimal(
+            str(line["quantity"])
+        )
+
+    return [
+        {"product_id": product_id, "quantity": _quantity_text(quantity)}
+        for product_id, quantity in totals.items()
+    ]
+
+
 def _is_open(order: Order) -> bool:
     """Un pedido acepta participantes si está OPEN y no venció su fecha límite."""
     if order.status != OrderStatus.OPEN:
@@ -68,6 +87,7 @@ class OrderService:
         shipping_rate_bps: int = 1000,
         reservation_minutes: int = 0,
         order_duration_days: int = 7,
+        payment_hold_minutes: int = 10,
     ) -> None:
         self._repository = repository
         self._users = users
@@ -76,6 +96,7 @@ class OrderService:
         self._shipping_rate_bps = shipping_rate_bps
         self._reservation_minutes = reservation_minutes
         self._order_duration_days = order_duration_days
+        self._payment_hold_minutes = max(payment_hold_minutes, 1)
 
     # ------------------------------------------------------------------ orders
 
@@ -249,8 +270,7 @@ class OrderService:
                 committed = sum(
                     Decimal(str(line["quantity"]))
                     for participant in active_participants
-                    if self._holds_units(participant, now)
-                    for line in (participant.item_quantities or [])
+                    for line in self._held_lines(participant, now)
                     if line["product_id"] == product_id
                 )
                 if committed + quantity > goals[product_id]:
@@ -286,6 +306,9 @@ class OrderService:
             existing.status = ParticipantStatus.ACTIVE
             existing.payment_status = ParticipantPaymentStatus.PENDING
             existing.amount_due = amount
+            existing.amount_paid = 0
+            existing.pending_items = None
+            existing.pending_amount = None
             existing.reserved_until = reserved_until
             existing.joined_at = now
 
@@ -344,10 +367,12 @@ class OrderService:
         if not self._holds_units(participant, now):
             raise ConflictError("Participation is not active: join the order again")
 
-        if participant.payment_status in (
+        paid = participant.payment_status in (
             ParticipantPaymentStatus.AUTHORIZED,
             ParticipantPaymentStatus.CAPTURED,
-        ):
+        )
+
+        if paid and not order.items:
             raise ConflictError("Participation is already paid and cannot be changed")
 
         if not order.items:
@@ -378,34 +403,47 @@ class OrderService:
         if priced and any(quantity != quantity.to_integral_value() for quantity in added.values()):
             raise BusinessRuleViolation("Products with a price are sold in whole units")
 
-        holders = [p for p in self._repository.list_participants(order.id) if self._holds_units(p, now)]
+        holders = self._repository.list_participants(order.id)
 
         for product_id, quantity in added.items():
             committed = sum(
                 Decimal(str(line["quantity"]))
                 for holder in holders
-                for line in (holder.item_quantities or [])
+                for line in self._held_lines(holder, now)
                 if line["product_id"] == product_id
             )
 
             if committed + quantity > goals[product_id]:
                 raise ConflictError(f"Quantity exceeds the remaining amount for product {product_id}")
 
+        if paid:
+            # Quien ya pagó no cambia lo pagado: las unidades nuevas quedan
+            # apartadas unos minutos y se suman cuando se apruebe un segundo
+            # pago solo por la diferencia.
+            if not priced:
+                raise ConflictError("Participation is already paid and cannot be changed")
+
+            pending = _merge_lines(
+                participant.pending_items if self._pending_valid(participant, now) else None,
+                [{"product_id": pid, "quantity": _quantity_text(q)} for pid, q in added.items()],
+            )
+            participant.pending_items = pending
+            participant.pending_amount = amount_due(
+                {line["product_id"]: int(Decimal(line["quantity"])) for line in pending},
+                unit_prices,
+            )
+            participant.reserved_until = now + timedelta(minutes=self._payment_hold_minutes)
+
+            return self._repository.update_participant(participant)
+
+        participant.item_quantities = _merge_lines(
+            participant.item_quantities,
+            [{"product_id": pid, "quantity": _quantity_text(q)} for pid, q in added.items()],
+        )
         totals = {
             line["product_id"]: Decimal(str(line["quantity"]))
-            for line in (participant.item_quantities or [])
+            for line in participant.item_quantities
         }
-
-        for product_id, quantity in added.items():
-            totals[product_id] = totals.get(product_id, Decimal("0")) + quantity
-
-        def _text(value: Decimal) -> str:
-            return str(int(value)) if value == value.to_integral_value() else format(value.normalize(), "f")
-
-        participant.item_quantities = [
-            {"product_id": product_id, "quantity": _text(quantity)}
-            for product_id, quantity in totals.items()
-        ]
         participant.quantity = sum(totals.values(), Decimal("0"))
 
         if priced:
@@ -416,6 +454,100 @@ class OrderService:
 
             if self._reservation_minutes > 0:
                 participant.reserved_until = now + timedelta(minutes=self._reservation_minutes)
+
+        return self._repository.update_participant(participant)
+
+    # ---------------------------------------------------------------- payments
+
+    def prepare_payment(self, order_id: UUID, user_id: UUID) -> tuple[OrderParticipant, int]:
+        """Valida que la persona pueda pagar y devuelve cuánto debe pagar ahora.
+
+        Bloquea el pedido (si otra persona lo está modificando, espera su turno)
+        y aparta las unidades unos minutos desde este momento. El monto es lo
+        que falta por pagar: el total de sus unidades más las unidades extra
+        apartadas, menos lo ya pagado.
+        """
+        order = self.get_order(order_id)
+
+        if not self._users.is_active_user(user_id):
+            raise NotFoundError("User not found")
+
+        if not self._communities.is_member(user_id, order.community_id):
+            raise PermissionDeniedError("Only members of the community can pay in its orders")
+
+        order = self._repository.get_for_update(order_id)
+
+        if order is None:
+            raise NotFoundError("Order not found")
+
+        if not _is_open(order):
+            raise ConflictError("Order is closed")
+
+        now = _now()
+        participant = self._repository.get_participant(order.id, user_id)
+
+        if participant is None:
+            raise NotFoundError("Participation not found")
+
+        if not self._holds_units(participant, now):
+            raise ConflictError("Reservation expired or participation not active: join the order again")
+
+        if participant.amount_due is None:
+            raise BusinessRuleViolation("This order has no price to pay")
+
+        amount = self._amount_to_charge(participant, now)
+
+        if amount <= 0:
+            raise ConflictError("Nothing to pay")
+
+        participant.reserved_until = now + timedelta(minutes=self._payment_hold_minutes)
+
+        return self._repository.update_participant(participant), amount
+
+    def settle_payment(
+        self, order_id: UUID, user_id: UUID, amount: int, approved: bool
+    ) -> OrderParticipant | None:
+        """Registra el resultado de un pago de Transbank sobre la participación.
+
+        Aprobado: suma lo pagado, incorpora las unidades extra apartadas (si
+        siguen apartadas) y marca la participación como pagada cuando cubre el
+        total. Rechazado o cancelado: quien ya había pagado pierde solo las
+        unidades extra apartadas; quien aún no pagaba conserva su reserva hasta
+        que venza, para poder reintentar.
+        """
+        order = self._repository.get_for_update(order_id)
+
+        if order is None:
+            return None
+
+        now = _now()
+        participant = self._repository.get_participant(order.id, user_id)
+
+        if participant is None or participant.status != ParticipantStatus.ACTIVE:
+            return None
+
+        if approved:
+            participant.amount_paid = participant.amount_paid + amount
+
+            if self._pending_valid(participant, now):
+                participant.item_quantities = _merge_lines(
+                    participant.item_quantities, participant.pending_items
+                )
+                participant.quantity = sum(
+                    (Decimal(str(line["quantity"])) for line in participant.item_quantities),
+                    Decimal("0"),
+                )
+                participant.amount_due = (participant.amount_due or 0) + (participant.pending_amount or 0)
+                participant.pending_items = None
+                participant.pending_amount = None
+
+            if participant.amount_due is not None and participant.amount_paid >= participant.amount_due:
+                participant.payment_status = ParticipantPaymentStatus.CAPTURED
+                participant.reserved_until = None
+        elif participant.payment_status == ParticipantPaymentStatus.CAPTURED:
+            participant.pending_items = None
+            participant.pending_amount = None
+            participant.reserved_until = None
 
         return self._repository.update_participant(participant)
 
@@ -524,6 +656,32 @@ class OrderService:
             )
 
         return False
+
+    @staticmethod
+    def _pending_valid(participant: OrderParticipant, now: datetime) -> bool:
+        """¿Tiene unidades extra apartadas y su reserva sigue vigente?"""
+        if participant.status != ParticipantStatus.ACTIVE or not participant.pending_items:
+            return False
+
+        return participant.reserved_until is None or _as_utc(participant.reserved_until) > now
+
+    def _held_lines(self, participant: OrderParticipant, now: datetime) -> list[dict]:
+        """Líneas {product_id, quantity} que esta participación ocupa hoy."""
+        lines: list[dict] = []
+
+        if self._holds_units(participant, now):
+            lines.extend(participant.item_quantities or [])
+
+        if self._pending_valid(participant, now):
+            lines.extend(participant.pending_items)
+
+        return lines
+
+    def _amount_to_charge(self, participant: OrderParticipant, now: datetime) -> int:
+        """Lo que falta pagar: unidades propias y extra apartadas, menos lo pagado."""
+        pending = participant.pending_amount if self._pending_valid(participant, now) else 0
+
+        return (participant.amount_due or 0) + (pending or 0) - participant.amount_paid
 
     def _can_manage(self, order: Order, user_id: UUID) -> bool:
         if order.created_by == user_id:

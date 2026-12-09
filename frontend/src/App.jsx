@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { apiGet } from './api';
 import Descubrir from './pantallas/1Descubrir';
 import Comunidad from './pantallas/3Comunidad';
 import Orden from './pantallas/4Orden';
@@ -9,6 +10,28 @@ export default function App() {
   const [comunidad, setComunidad] = useState(null);
   const [pedido, setPedido] = useState(null);
   const [refresh, setRefresh] = useState(0);
+  const [aviso, setAviso] = useState(null);
+
+  // Al volver de Webpay la dirección trae ?pago=<resultado>&pedido=<id>: se abre ese pedido.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const estado = params.get('pago');
+    if (!estado) return undefined;
+    const pedidoId = params.get('pedido');
+    window.history.replaceState({}, '', window.location.pathname);
+    let activo = true;
+    const abrir = async () => {
+      const order = await (pedidoId ? apiGet(`/orders/${pedidoId}`) : Promise.resolve(null));
+      const community = order ? await apiGet(`/communities/${order.community_id}`) : null;
+      if (!activo || !order) return;
+      setComunidad(community);
+      setPedido(order);
+      setAviso({ estado });
+      setPantalla('compra');
+    };
+    abrir().catch(() => {});
+    return () => { activo = false; };
+  }, []);
 
   const volverComunidad = () => {
     setRefresh((v) => v + 1);
@@ -42,6 +65,7 @@ export default function App() {
           onCreado={(item) => { setPedido(item); setPantalla('compra'); }} />}
         {pantalla === 'compra' && pedido && <Compra
           key={pedido.id} pedido={pedido} comunidad={comunidad}
+          aviso={aviso} onCerrarAviso={() => setAviso(null)}
           onVolver={volverComunidad} />}
       </main>
     </div>

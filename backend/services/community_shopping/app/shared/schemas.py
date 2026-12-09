@@ -14,6 +14,7 @@ _ERROR_DESCRIPTIONS = {
     403: "El usuario no tiene permiso para esta operación",
     404: "El recurso no existe",
     409: "La operación choca con el estado actual del recurso",
+    502: "La pasarela de pago (Transbank) no respondió",
     501: "Funcionalidad pendiente (integración con Users o membresías de Communities)",
 }
 

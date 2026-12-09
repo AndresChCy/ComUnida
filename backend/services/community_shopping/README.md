@@ -112,3 +112,11 @@ endpoints de `communities` y `orders` que validan usuarios (crear comunidad,
 incorporar miembros, comunidades de un usuario, crear pedido, participar,
 cambiar estado) responden 501 con la composición real; con Users simulado, como
 en los tests, funcionan.
+
+## Pagos con Webpay Plus (entorno de integración)
+
+El pago es inmediato y usa el entorno de pruebas de Transbank con sus credenciales públicas (no hay que configurar nada). Flujo: `POST /api/v1/payments` → el navegador paga en Webpay → Transbank vuelve a `/api/v1/payments/return` → se redirige al frontend con `?pago=...&pedido=...`. Detalles y reglas en `docs/CONTRACT.md`.
+
+Para probar un pago en el entorno de integración (según la documentación de Transbank): tarjeta de crédito aprobada `4051 8856 0044 6623`, rechazada `5186 0595 5959 0568`; CVV `123`, cualquier vencimiento futuro; en la página de autenticación RUT `11.111.111-1` y clave `123`.
+
+Variables opcionales: `RESERVATION_MINUTES` (reserva desde que se une; 10 en Docker Compose), `PAYMENT_HOLD_MINUTES` (reserva al iniciar el pago, 10), `PUBLIC_API_URL` y `FRONTEND_URL` (adonde vuelve el navegador), y `TRANSBANK_BASE_URL`, `TRANSBANK_COMMERCE_CODE`, `TRANSBANK_API_SECRET` para otro entorno.

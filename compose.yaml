@@ -23,6 +23,10 @@ services:
       DEMO_USERS: "true"
       DEMO_ADMIN_USER_ID: 00000000-0000-4000-8000-000000000001
       DEMO_MEMBER_USER_ID: 00000000-0000-4000-8000-000000000002
+      RESERVATION_MINUTES: "10"
+      PAYMENT_HOLD_MINUTES: "10"
+      PUBLIC_API_URL: http://localhost:8000
+      FRONTEND_URL: http://localhost:5173
     depends_on:
       db:
         condition: service_healthy

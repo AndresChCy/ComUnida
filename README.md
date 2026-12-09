@@ -23,7 +23,7 @@ Desde la raíz del repositorio (donde está `compose.yaml`):
 docker compose up --build
 ```
 
-La API espera a que PostgreSQL esté saludable y ejecuta `alembic upgrade head` antes de iniciar. Las migraciones `0005` y `0006` crean el catálogo de productos y sus lotes. El seed crea las comunidades de demostración y, con `SEED_CATALOG=true`, el catálogo inicial.
+La API espera a que PostgreSQL esté saludable y ejecuta `alembic upgrade head` antes de iniciar. Las migraciones `0005` y `0006` crean el catálogo de productos y sus lotes, y la `0007` prepara los pagos. El seed crea las comunidades de demostración y, con `SEED_CATALOG=true`, el catálogo inicial.
 
 Abre: 
 
@@ -50,13 +50,24 @@ Para revisar los logs: `docker compose logs -f api frontend`. Para detener: `doc
 
 Si modificas `compose.yaml`, código del backend o dependencias del frontend, usa `docker compose up --build` para reconstruir. Si solo modificas código frontend, el volumen de desarrollo lo refleja y Vite debería recargar automáticamente.
 
+## Hacer una compra de prueba (Webpay)
+
+Los pagos usan el entorno de integración de Transbank (Webpay Plus, pago inmediato); no hay que configurar credenciales ni se cobra dinero real.
+
+1. Abre un pedido, elige cuántas unidades quieres y pulsa **Pagar y sumar mi pedido**. Tus unidades quedan apartadas 10 minutos mientras pagas.
+2. En Webpay, para probar: usa la tarjeta `4051 8856 0044 6623`, CVV `123` y cualquier vencimiento futuro. En la página de autenticación pon RUT `11.111.111-1` y clave `123`. 
+3. Al terminar vuelves al pedido con el resultado del pago (aprobado, rechazado o cancelado).
+4. Si ya pagaste y quieres más unidades, usa **¿Quieres llevar más?**: las unidades extra se apartan y pagas solo la diferencia.
+
+Si pagas con la tarjeta rechazada o cancelas, tus unidades siguen apartadas hasta que se cumplan los 10 minutos y puedes volver a intentarlo.
+
 ## Catálogo de demostración y futuro microservicio Catalog
 
 El catálogo vive en las tablas `products` y `product_lots` (módulo `catalog`). Con `SEED_CATALOG=true` se cargan al arrancar ~22 productos, uno por tipo, en dos categorías: Comestibles y Hogar, con su presentación, contenido por unidad (peso o volumen), origen, duración y un lote con precio de referencia. Para ampliarlo, añade filas a `backend/services/community_shopping/app/modules/catalog/seed.py`: solo se agregan los productos que no existen. Precio por unidad = (precio del lote + envío) ÷ unidades del lote; cada persona paga unidades × precio por unidad.
 
 Orders persiste únicamente referencias opacas (`product_id`), meta (`goal_amount`) y unidad (`unit`) en `orders.items`. Las participaciones guardan cantidades por `product_id` en `order_participants.item_quantities`. No hay clave foránea ni llamada al futuro servicio Catalog. Cuando Catalog exista, el frontend podrá resolver los IDs mediante su API sin cambiar la idea del contrato de Orders.
 
-Los precios son inventados para pruebas de interfaz y no participan en cálculos, cobros ni validaciones del backend.
+Los precios del catálogo son de ejemplo, pero el backend sí los usa para calcular el precio por unidad y lo que paga cada persona.
 
 ## Usuarios de demostración
 

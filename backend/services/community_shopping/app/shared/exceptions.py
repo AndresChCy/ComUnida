@@ -31,3 +31,7 @@ class BusinessRuleViolation(DomainError):
 
 class PendingFeatureError(DomainError):
     """Funcionalidad prevista pero todavía no implementada."""
+
+
+class PaymentGatewayError(DomainError):
+    """La pasarela de pago (Transbank) no respondió o rechazó la solicitud."""

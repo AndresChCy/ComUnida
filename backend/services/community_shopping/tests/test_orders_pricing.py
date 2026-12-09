@@ -392,7 +392,7 @@ def test_buy_order_must_be_unique(session_factory, participant):
             db.commit()
 
 
-def test_a_participation_has_one_live_payment_at_a_time(session_factory, participant):
+def test_a_participation_has_one_payment_in_progress_at_a_time(session_factory, participant):
     with session_factory() as db:
         db.add(_payment(participant, buy_order="CU-0001"))
         db.add(_payment(participant, buy_order="CU-0002"))
@@ -409,6 +409,16 @@ def test_a_new_payment_is_allowed_after_a_failed_one(session_factory, participan
         db.commit()
 
         assert len(list(db.scalars(select(Payment)))) == 3
+
+
+def test_a_new_payment_is_allowed_after_an_approved_one(session_factory, participant):
+    # Para pagar solo las unidades extra después del primer pago.
+    with session_factory() as db:
+        db.add(_payment(participant, buy_order="CU-0001", status=PaymentStatus.CAPTURED))
+        db.add(_payment(participant, buy_order="CU-0002"))
+        db.commit()
+
+        assert len(list(db.scalars(select(Payment)))) == 2
 
 
 def test_payment_amount_must_be_positive(session_factory, participant):
@@ -511,20 +521,38 @@ def test_cannot_add_with_decimals_or_without_participating(client, scenario):
     assert decimals.status_code == 422
 
 
-def test_cannot_add_after_withdrawing_or_paying(client, scenario, session_factory):
+def test_cannot_add_after_withdrawing(client, scenario, session_factory):
     order = _priced_order(client, scenario)
     member, member2 = scenario["member"], scenario["member2"]
     _join(client, order["id"], member, 2)
     _join(client, order["id"], member2, 2)
     client.delete(f"{API}/orders/{order['id']}/participants/{member}")
 
+    assert _add(client, order["id"], member, 1).status_code == 409  # se había retirado
+
+
+def test_paid_participant_reserves_extra_units_instead_of_changing_what_was_paid(
+    client, scenario, session_factory
+):
+    order = _priced_order(client, scenario)  # 60 unidades a $3.300
+    member2 = scenario["member2"]
+    _join(client, order["id"], member2, 2)
+
     with session_factory() as db:
         paid = db.scalar(select(OrderParticipant).where(OrderParticipant.user_id == member2))
-        paid.payment_status = ParticipantPaymentStatus.AUTHORIZED
+        paid.payment_status = ParticipantPaymentStatus.CAPTURED
+        paid.amount_paid = 2 * 3_300
         db.commit()
 
-    assert _add(client, order["id"], member, 1).status_code == 409  # se había retirado
-    assert _add(client, order["id"], member2, 1).status_code == 409  # ya pagó
+    response = _add(client, order["id"], member2, 1)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [(i["product_id"], Decimal(i["quantity"])) for i in body["item_quantities"]] == [("arroz", Decimal(2))]
+    assert [(i["product_id"], Decimal(i["quantity"])) for i in body["pending_items"]] == [("arroz", Decimal(1))]
+    assert body["amount_due"] == 2 * 3_300
+    assert body["pending_amount"] == 3_300
+    assert body["reserved_until"] is not None
 
 
 def test_only_members_can_add(client, scenario, make_user):

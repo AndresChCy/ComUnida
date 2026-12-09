@@ -12,12 +12,14 @@ from app.modules.catalog.api.routes import router as catalog_router
 from app.modules.catalog.seed import seed_products
 from app.modules.communities.seed import seed_communities
 from app.modules.orders.api.routes import router as orders_router
+from app.modules.payments.api.routes import router as payments_router
 from app.shared.config import get_settings
 from app.shared.database import SessionLocal
 from app.shared.exceptions import (
     BusinessRuleViolation,
     ConflictError,
     NotFoundError,
+    PaymentGatewayError,
     PendingFeatureError,
     PermissionDeniedError,
 )
@@ -63,6 +65,7 @@ _HTTP_STATUS_BY_ERROR = {
     PermissionDeniedError: 403,
     BusinessRuleViolation: 422,
     PendingFeatureError: 501,
+    PaymentGatewayError: 502,
 }
 
 
@@ -94,3 +97,4 @@ app.include_router(communities_router, prefix="/api/v1")
 app.include_router(user_communities_router, prefix="/api/v1")
 app.include_router(catalog_router, prefix="/api/v1")
 app.include_router(orders_router, prefix="/api/v1")
+app.include_router(payments_router, prefix="/api/v1")

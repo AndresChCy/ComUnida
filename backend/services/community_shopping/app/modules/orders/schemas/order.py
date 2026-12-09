@@ -168,6 +168,9 @@ class ParticipantResponse(BaseModel):
     status: ParticipantStatus
     payment_status: ParticipantPaymentStatus
     amount_due: int | None = None
+    amount_paid: int = 0
+    pending_items: list[ParticipantItemResponse] | None = None
+    pending_amount: int | None = None
     reserved_until: datetime | None = None
     joined_at: datetime
     model_config = ConfigDict(from_attributes=True)
