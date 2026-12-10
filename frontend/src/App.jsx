@@ -58,26 +58,10 @@ export default function App() {
     setPantalla('descubrir');
   }
 
-  function cambiarVistaPrevia(vista) {
-    if (vista === 'auth') {
-      manejarCerrarSesion();
-      return;
-    }
-    if (!usuario) {
-      const demo = { id: DEMO_USER_ID, nombre: 'Usuario de prueba', email: 'demo@comunida.cl' };
-      localStorage.setItem('comunida_user', JSON.stringify(demo));
-      setUsuario(demo);
-    }
-    if (!comunidadActiva) setComunidadActiva(COMUNIDAD_EJEMPLO);
-    if (!pedidoActivo) setPedidoActivo(PEDIDO_EJEMPLO);
-    setPantalla(vista);
-  }
-
   if (!usuario) {
     return (
       <>
         <Auth onAutenticado={manejarAutenticado} />
-        {import.meta.env.DEV && <BarraVistaPrevia actual="auth" onCambiar={cambiarVistaPrevia} />}
       </>
     );
   }
@@ -130,7 +114,7 @@ export default function App() {
               onClick={() => setMenuPerfilAbierto((prev) => !prev)}
               className="flex items-center gap-2 bg-stone-50 hover:bg-stone-100 border border-stone-200 rounded-full pl-1.5 pr-3 py-1 transition-colors cursor-pointer"
             >
-              <div className="w-7 h-7 rounded-full bg-[#E1EFE6] text-[#191F8A] font-bold text-xs flex items-center justify-center">
+              <div className="w-7 h-7 rounded-full bg-[#E1E2FA] text-[#191F8A] font-bold text-xs flex items-center justify-center">
                 {iniciales}
               </div>
               <span className="text-xs font-medium text-stone-700 hidden sm:inline">
@@ -154,7 +138,7 @@ export default function App() {
                     setMenuPerfilAbierto(false);
                     setPantalla('crear-comunidad');
                   }}
-                  className="w-full px-4 py-2.5 text-left text-xs text-stone-700 hover:bg-[#E1EFE6]/50 hover:text-[#191F8A] flex items-center gap-2.5 font-medium transition-colors cursor-pointer"
+                  className="w-full px-4 py-2.5 text-left text-xs text-stone-700 hover:bg-[#E1E2FA]/50 hover:text-[#191F8A] flex items-center gap-2.5 font-medium transition-colors cursor-pointer"
                 >
                   <Building2 className="w-4 h-4 text-[#191F8A]" />
                   Solicitar crear nueva comunidad
@@ -225,37 +209,6 @@ export default function App() {
           />
         )}
       </main>
-
-      {import.meta.env.DEV && <BarraVistaPrevia actual={pantalla} onCambiar={cambiarVistaPrevia} />}
-    </div>
-  );
-}
-
-function BarraVistaPrevia({ actual, onCambiar }) {
-  const vistas = [
-    { id: 'auth', label: '0. Auth' },
-    { id: 'descubrir', label: '1. Mis Comunidades' },
-    { id: 'crear-comunidad', label: '2. Crear' },
-    { id: 'comunidad', label: '3. Comunidad' },
-    { id: 'crear-pedido', label: '4. Orden' },
-    { id: 'compra', label: '5. Compra' },
-  ];
-
-  return (
-    <div className="fixed bottom-3 right-3 z-50 bg-stone-900/95 text-white px-3 py-2 rounded-full text-[11px] flex flex-wrap items-center gap-1 shadow-lg border border-stone-700">
-      <span className="text-stone-400 font-semibold px-1">Vista:</span>
-      {vistas.map((v) => (
-        <button
-          key={v.id}
-          type="button"
-          onClick={() => onCambiar(v.id)}
-          className={`px-2.5 py-1 rounded-full transition-colors cursor-pointer ${
-            actual === v.id ? 'bg-[#191F8A] text-white font-bold' : 'text-stone-300 hover:bg-stone-800'
-          }`}
-        >
-          {v.label}
-        </button>
-      ))}
     </div>
   );
 }

@@ -101,7 +101,7 @@ export default function Descubrir({ onVerComunidad }) {
               type="button"
               disabled={joining}
               onClick={() => unirseConCodigo()}
-              className="flex-1 sm:flex-initial bg-[#535BE0] hover:bg-[#234734] disabled:bg-stone-300 text-white text-xs font-semibold px-6 py-3 rounded-full flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+              className="flex-1 sm:flex-initial bg-[#535BE0] hover:bg-[#191F8A] disabled:bg-stone-300 text-white text-xs font-semibold px-6 py-3 rounded-full flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
             >
               <CheckCircle2 className="w-4 h-4" />
               {joining ? 'Validando…' : 'Unirme con código'}
@@ -110,7 +110,7 @@ export default function Descubrir({ onVerComunidad }) {
             <button
               type="button"
               onClick={() => setEscanerAbierto(true)}
-              className="bg-[#E1EFE6] hover:bg-[#d3e7da] text-[#535BE0] text-xs font-bold px-4 py-3 rounded-full flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+              className="bg-[#E1E2FA] hover:bg-[#B8BDD9] text-[#535BE0] text-xs font-bold px-4 py-3 rounded-full flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
             >
               <QrCode className="w-4 h-4" />
               <span>Escanear QR</span>
@@ -141,7 +141,7 @@ export default function Descubrir({ onVerComunidad }) {
               </button>
             </div>
             <div className="aspect-square bg-stone-900 rounded-2xl flex flex-col items-center justify-center p-6 text-center">
-              <div className="w-44 h-44 border-2 border-[#E1EFE6] rounded-2xl flex items-center justify-center">
+              <div className="w-44 h-44 border-2 border-[#E1E2FA] rounded-2xl flex items-center justify-center">
                 <QrCode className="w-20 h-20 text-white/30" />
               </div>
               <p className="text-[11px] text-stone-300 mt-4">
@@ -212,7 +212,7 @@ export default function Descubrir({ onVerComunidad }) {
                 <button
                   type="button"
                   onClick={() => onVerComunidad(comunidad)}
-                  className="w-full bg-[#535BE0] hover:bg-[#234734] text-white text-xs font-semibold py-3 rounded-full flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  className="w-full bg-[#535BE0] hover:bg-[#191F8A] text-white text-xs font-semibold py-3 rounded-full flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   <ShoppingBag className="w-4 h-4" />
                   Entrar / Ver compras activas

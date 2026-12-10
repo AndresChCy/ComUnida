@@ -135,7 +135,7 @@ export default function CrearComunidad({ onVolver, onCreada }) {
           <button
             type="button"
             onClick={validarPaso1}
-            className="w-full bg-[#535BE0] hover:bg-[#234734] text-white font-semibold py-3.5 rounded-full text-xs cursor-pointer"
+            className="w-full bg-[#535BE0] hover:bg-[#191F8A] text-white font-semibold py-3.5 rounded-full text-xs cursor-pointer"
           >
             Continuar a verificación de responsable
           </button>
@@ -216,7 +216,7 @@ export default function CrearComunidad({ onVolver, onCreada }) {
               type="button"
               disabled={saving}
               onClick={crearComunidadVerificada}
-              className="flex-1 bg-[#535BE0] hover:bg-[#234734] disabled:bg-stone-300 text-white font-semibold py-3.5 rounded-full text-xs cursor-pointer"
+              className="flex-1 bg-[#535BE0] hover:bg-[#191F8A] disabled:bg-stone-300 text-white font-semibold py-3.5 rounded-full text-xs cursor-pointer"
             >
               {saving ? 'Creando comunidad…' : 'Verificar y crear comunidad privada'}
             </button>
@@ -243,7 +243,7 @@ export default function CrearComunidad({ onVolver, onCreada }) {
           <button
             type="button"
             onClick={() => onCreada(comunidadCreada)}
-            className="w-full bg-[#535BE0] hover:bg-[#234734] text-white font-semibold py-3.5 rounded-full text-xs cursor-pointer"
+            className="w-full bg-[#535BE0] hover:bg-[#191F8A] text-white font-semibold py-3.5 rounded-full text-xs cursor-pointer"
           >
             Ir a {comunidadCreada.name}
           </button>

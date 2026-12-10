@@ -193,7 +193,7 @@ export default function Orden({ comunidad, onVolver, onCreado }) {
 
           <div className="bg-white p-5 rounded-2xl border border-stone-200/80 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
             <p className="text-xs text-stone-500">Los integrantes de tu comunidad podrán sumar unidades hasta completar la meta de cada producto.</p>
-            <button disabled={saving || !comunidad?.id || !cotizacion} className="w-full md:w-auto bg-[#535BE0] hover:bg-[#234734] disabled:bg-stone-300 text-white font-semibold px-8 py-3.5 rounded-full shadow-md transition-all text-xs whitespace-nowrap cursor-pointer">
+            <button disabled={saving || !comunidad?.id || !cotizacion} className="w-full md:w-auto bg-[#535BE0] hover:bg-[#191F8A] disabled:bg-stone-300 text-white font-semibold px-8 py-3.5 rounded-full shadow-md transition-all text-xs whitespace-nowrap cursor-pointer">
               {saving ? 'Guardando…' : 'Publicar pedido comunitario'}
             </button>
           </div>

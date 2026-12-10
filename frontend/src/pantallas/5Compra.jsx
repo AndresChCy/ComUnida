@@ -169,7 +169,7 @@ export default function Compra({ pedido, comunidad, onVolver }) {
       <div className="flex items-center gap-4 bg-white p-4 md:p-6 rounded-2xl border border-stone-200/80 shadow-sm">
         <button type="button" onClick={onVolver} className="p-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 transition-colors cursor-pointer" title="Volver"><ArrowLeft className="w-5 h-5"/></button>
         <div className="flex-1"><span className="text-xs tracking-wider uppercase font-bold text-[#C0603A]">{comunidad?.name || 'Comunidad'} • Compra colectiva</span><h1 className="font-serif text-2xl md:text-3xl font-bold text-stone-900 leading-tight">{order.title}</h1></div>
-        <div className="hidden sm:flex flex-col items-end gap-1.5"><span className={`text-xs font-bold px-3 py-1 rounded-full ${order.status === 'OPEN' ? 'bg-[#E1EFE6] text-[#535BE0]' : 'bg-stone-200 text-stone-600'}`}>{order.status === 'OPEN' ? 'Pedido abierto' : order.status}</span>{order.closing_at && <span className="text-xs text-stone-500 flex items-center gap-1"><Calendar className="w-3.5 h-3.5"/>Cierra {new Date(order.closing_at).toLocaleString('es-CL')}</span>}</div>
+        <div className="hidden sm:flex flex-col items-end gap-1.5"><span className={`text-xs font-bold px-3 py-1 rounded-full ${order.status === 'OPEN' ? 'bg-[#E1E2FA] text-[#535BE0]' : 'bg-stone-200 text-stone-600'}`}>{order.status === 'OPEN' ? 'Pedido abierto' : order.status}</span>{order.closing_at && <span className="text-xs text-stone-500 flex items-center gap-1"><Calendar className="w-3.5 h-3.5"/>Cierra {new Date(order.closing_at).toLocaleString('es-CL')}</span>}</div>
       </div>
       {error && <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">{error}</p>}
 
@@ -220,7 +220,7 @@ export default function Compra({ pedido, comunidad, onVolver }) {
                   <div className="space-y-3 border-t border-stone-100 pt-3">
                     <p className="text-xs text-stone-500">¿Quieres llevar más? Suma unidades a tu participación sin retirarte. Se agregan a las que ya tienes.</p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{productProgress.map((item) => campoCantidad(item))}</div>
-                    <button disabled={busy || productProgress.every((item) => item.remaining <= 0) || productProgress.some(cantidadInvalida) || (conPrecio && totalAPagar <= 0)} onClick={addMore} className="w-full bg-[#535BE0] hover:bg-[#234734] disabled:bg-stone-300 disabled:cursor-not-allowed text-white text-sm font-semibold py-3 rounded-full flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer"><Plus className="w-4 h-4"/>{busy ? 'Procesando…' : totalAPagar > 0 ? `Sumar a mi pedido · +${formatCLP(totalAPagar)}` : 'Sumar a mi pedido'}</button>
+                    <button disabled={busy || productProgress.every((item) => item.remaining <= 0) || productProgress.some(cantidadInvalida) || (conPrecio && totalAPagar <= 0)} onClick={addMore} className="w-full bg-[#535BE0] hover:bg-[#191F8A] disabled:bg-stone-300 disabled:cursor-not-allowed text-white text-sm font-semibold py-3 rounded-full flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer"><Plus className="w-4 h-4"/>{busy ? 'Procesando…' : totalAPagar > 0 ? `Sumar a mi pedido · +${formatCLP(totalAPagar)}` : 'Sumar a mi pedido'}</button>
                     {totalAPagar > 0 && mine.amount_due != null && <p className="text-xs text-stone-500">Tu total pasaría de {formatCLP(mine.amount_due)} a <strong>{formatCLP(mine.amount_due + totalAPagar)}</strong>.</p>}
                   </div>
                 )}
@@ -230,13 +230,13 @@ export default function Compra({ pedido, comunidad, onVolver }) {
               <>
                 <p className="text-xs text-stone-500">Indica cuántas unidades deseas aportar de cada producto. No puedes superar las unidades disponibles.</p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{productProgress.map((item) => campoCantidad(item))}</div>
-                <button disabled={busy || order.status !== 'OPEN' || productProgress.every((item) => item.remaining <= 0) || productProgress.some(cantidadInvalida) || (conPrecio && totalAPagar <= 0)} onClick={join} className="w-full bg-[#535BE0] hover:bg-[#234734] disabled:bg-stone-300 disabled:cursor-not-allowed text-white text-sm font-semibold py-3.5 rounded-full flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer"><Plus className="w-4 h-4"/>{busy ? 'Procesando…' : totalAPagar > 0 ? `Sumar mi pedido · ${formatCLP(totalAPagar)}` : 'Sumar mi pedido'}</button>
+                <button disabled={busy || order.status !== 'OPEN' || productProgress.every((item) => item.remaining <= 0) || productProgress.some(cantidadInvalida) || (conPrecio && totalAPagar <= 0)} onClick={join} className="w-full bg-[#535BE0] hover:bg-[#191F8A] disabled:bg-stone-300 disabled:cursor-not-allowed text-white text-sm font-semibold py-3.5 rounded-full flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer"><Plus className="w-4 h-4"/>{busy ? 'Procesando…' : totalAPagar > 0 ? `Sumar mi pedido · ${formatCLP(totalAPagar)}` : 'Sumar mi pedido'}</button>
                 {totalAPagar > 0 && <p className="text-xs text-stone-500">Total a pagar: <strong>{formatCLP(totalAPagar)}</strong>. El pago con Webpay estará disponible próximamente; por ahora el pago queda pendiente.</p>}
               </>
             ) : (
               <div className="space-y-3">
                 <label className="block text-xs font-semibold text-stone-700">Cantidad a aportar<input type="number" min="0.001" max={remainingLegacy} step="0.001" value={legacyQuantity} onChange={(e) => setLegacyQuantity(e.target.value)} className="block mt-2 bg-stone-50 border border-stone-200 rounded-xl p-3 text-sm w-full"/></label>
-                <button disabled={busy || order.status !== 'OPEN' || remainingLegacy <= 0} onClick={join} className="w-full bg-[#535BE0] hover:bg-[#234734] disabled:bg-stone-300 text-white text-sm font-semibold py-3.5 rounded-full cursor-pointer"><Plus className="w-4 h-4 inline mr-2"/>Participar</button>
+                <button disabled={busy || order.status !== 'OPEN' || remainingLegacy <= 0} onClick={join} className="w-full bg-[#535BE0] hover:bg-[#191F8A] disabled:bg-stone-300 text-white text-sm font-semibold py-3.5 rounded-full cursor-pointer"><Plus className="w-4 h-4 inline mr-2"/>Participar</button>
               </div>
             )}
           </div>

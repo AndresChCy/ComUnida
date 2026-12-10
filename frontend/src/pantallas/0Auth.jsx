@@ -171,7 +171,7 @@ export default function Auth({ onAutenticado }) {
 
             <button
               disabled={loading}
-              className="w-full bg-[#535BE0] hover:bg-[#234734] disabled:bg-stone-300 text-white text-sm font-semibold py-3.5 rounded-full flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer"
+              className="w-full bg-[#535BE0] hover:bg-[#191F8A] disabled:bg-stone-300 text-white text-sm font-semibold py-3.5 rounded-full flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer"
             >
               {loading ? 'Verificando…' : modo === 'login' ? 'Ingresar' : 'Registrarme y continuar'}
               <ArrowRight className="w-4 h-4" />
@@ -182,7 +182,7 @@ export default function Auth({ onAutenticado }) {
             <button
               type="button"
               onClick={entrarModoDemo}
-              className="w-full bg-[#E1EFE6]/70 hover:bg-[#E1EFE6] text-[#535BE0] text-xs font-bold py-2.5 rounded-full transition-colors cursor-pointer"
+              className="w-full bg-[#E1E2FA]/70 hover:bg-[#E1E2FA] text-[#535BE0] text-xs font-bold py-2.5 rounded-full transition-colors cursor-pointer"
             >
               Continuar con usuario de prueba ({DEMO_USER_ID.slice(0, 8)})
             </button>
