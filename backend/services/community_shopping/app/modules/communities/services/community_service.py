@@ -68,6 +68,10 @@ def add_member(
     if actor is None or actor.role != CommunityRole.ADMIN:
         raise PermissionDeniedError("Only community admins can add members")
 
+    # El JWT del admin puede seguir siendo válido tras desactivarlo: se confirma con Users.
+    if not users.is_active_user(data.acting_user_id):
+        raise NotFoundError("User not found")
+
     if not users.is_active_user(data.user_id):
         raise NotFoundError("User not found")
 
@@ -114,3 +118,8 @@ def has_role(
     )
 
     return membership is not None and membership.role == role
+
+
+def erase_user_data(db: Session, user_id: UUID) -> dict[str, int]:
+    """Elimina los vínculos del usuario con comunidades (membresías y autoría)."""
+    return community_repository.erase_user(db, user_id)

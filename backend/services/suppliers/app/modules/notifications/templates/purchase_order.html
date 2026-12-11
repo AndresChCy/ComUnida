@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Solicitud de compra {{ request_id }}</title>
+</head>
+<body style="font-family: Arial, Helvetica, sans-serif; color: #222; margin: 0; padding: 24px;">
+  <h1 style="font-size: 20px; margin: 0 0 4px 0;">Solicitud de compra</h1>
+  <p style="margin: 0 0 16px 0; color: #666;">Identificador: <strong>{{ request_id }}</strong></p>
+
+  <p style="margin: 0 0 16px 0;">Proveedor: <strong>{{ supplier_name }}</strong></p>
+
+  <table role="presentation" cellpadding="8" cellspacing="0" width="100%"
+         style="border-collapse: collapse; border: 1px solid #ddd; font-size: 14px;">
+    <thead>
+      <tr style="background: #f4f4f4; text-align: left;">
+        <th style="border-bottom: 1px solid #ddd;">Producto</th>
+        <th style="border-bottom: 1px solid #ddd;">Presentación del lote</th>
+        <th style="border-bottom: 1px solid #ddd; text-align: right;">Lotes</th>
+        <th style="border-bottom: 1px solid #ddd; text-align: right;">Precio por lote</th>
+        <th style="border-bottom: 1px solid #ddd; text-align: right;">Subtotal</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for line in lines %}
+      <tr>
+        <td style="border-bottom: 1px solid #eee;">{{ line.product_name }}</td>
+        <td style="border-bottom: 1px solid #eee;">{{ line.presentation }}</td>
+        <td style="border-bottom: 1px solid #eee; text-align: right;">{{ line.number_of_lots }}</td>
+        <td style="border-bottom: 1px solid #eee; text-align: right;">{{ line.unit_price }}</td>
+        <td style="border-bottom: 1px solid #eee; text-align: right;">{{ line.subtotal }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr>
+        <td colspan="4" style="text-align: right;"><strong>Total</strong></td>
+        <td style="text-align: right;"><strong>{{ total_price }}</strong></td>
+      </tr>
+    </tfoot>
+  </table>
+
+  <p style="margin: 16px 0 4px 0;"><strong>Dirección de entrega:</strong> {{ delivery_address }}</p>
+  <p style="margin: 0 0 16px 0;"><strong>Correo de contacto:</strong> {{ contact_email }}</p>
+
+  <p style="font-size: 12px; color: #888; margin: 0;">
+    Este correo es una solicitud de compra. No constituye una compra confirmada
+    hasta que usted la confirme; puede responder directamente al contacto indicado.
+  </p>
+</body>
+</html>

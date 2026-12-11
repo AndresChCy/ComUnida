@@ -1,47 +1,24 @@
 """Interfaz pública del módulo Orders.
 
-Es lo único de Orders que otros módulos (Payments) pueden importar. Delega
-siempre en el service del módulo (nunca en sus repositories) y entrega datos
-simples, no modelos de base de datos.
+Es lo único de Orders que otros componentes pueden importar. Delega siempre en los
+services del módulo (nunca en sus repositories).
 """
 
-from dataclasses import dataclass
 from uuid import UUID
 
-from app.modules.orders.services.order_service import OrderService
+from sqlalchemy.orm import Session
 
-__all__ = ["OrdersPublic", "PaymentIntent"]
+from app.modules.orders.services import privacy_service
 
+__all__ = ["OrdersPublic", "ERASED_USER_ID"]
 
-@dataclass(frozen=True)
-class PaymentIntent:
-    """Lo que hay que cobrarle a una persona ahora, en pesos enteros."""
-
-    participant_id: UUID
-    order_id: UUID
-    user_id: UUID
-    amount: int
+ERASED_USER_ID = privacy_service.ERASED_USER_ID
 
 
 class OrdersPublic:
-    def __init__(self, service: OrderService) -> None:
-        self._service = service
+    def __init__(self, db: Session) -> None:
+        self._db = db
 
-    def prepare_payment(self, order_id: UUID, user_id: UUID) -> PaymentIntent:
-        """Valida que la persona pueda pagar, aparta sus unidades y devuelve el monto.
-
-        Lanza NotFoundError, PermissionDeniedError o ConflictError (pedido
-        cerrado, reserva vencida, nada que pagar) según el caso.
-        """
-        participant, amount = self._service.prepare_payment(order_id, user_id)
-
-        return PaymentIntent(
-            participant_id=participant.id,
-            order_id=participant.order_id,
-            user_id=participant.user_id,
-            amount=amount,
-        )
-
-    def settle_payment(self, order_id: UUID, user_id: UUID, amount: int, approved: bool) -> None:
-        """Registra en la participación el resultado del pago (aprobado o no)."""
-        self._service.settle_payment(order_id, user_id, amount, approved)
+    def erase_user_data(self, user_id: UUID) -> dict[str, int]:
+        """Desvincula al usuario (supresión de datos, Ley 21.719). Idempotente."""
+        return privacy_service.erase_user_data(self._db, user_id)

@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.modules.communities.models.community import MembershipStatus
 from app.modules.communities.roles import CommunityRole
@@ -41,12 +41,14 @@ class CommunityCreate(BaseModel):
     name: Name
     description: Description | None = None
     location: Location          # es la "dirección" de la comunidad
-    created_by: UUID
+    # Deprecado: la identidad sale del token. Si se envía, debe coincidir con él.
+    created_by: UUID | None = Field(default=None, json_schema_extra={"deprecated": True})
 
 
 class MemberCreate(BaseModel):
     user_id: UUID
-    acting_user_id: UUID        # quien invita; sin autenticación aún
+    # Deprecado: quien invita sale del token. Si se envía, debe coincidir con él.
+    acting_user_id: UUID | None = Field(default=None, json_schema_extra={"deprecated": True})
     role: CommunityRole = CommunityRole.MEMBER
 
 

@@ -7,10 +7,10 @@ y que lo hace de verdad al ejecutar operaciones.
 import ast
 from pathlib import Path
 
-from app.modules.catalog.public import CatalogPublic
 from app.modules.communities.public import CommunitiesPublic
 from app.modules.orders.services.order_service import OrderService
 from app.shared.database import Base
+from app.shared.suppliers_client import SuppliersClient
 from app.shared.users_client import UsersClient
 from tests.conftest import API
 
@@ -63,10 +63,6 @@ def test_orders_depends_on_communities_public_interface():
     annotations = OrderService.__init__.__annotations__
 
     assert annotations["communities"] is CommunitiesPublic
-
-
-def test_orders_depends_on_catalog_public_interface():
-    assert OrderService.__init__.__annotations__["catalog"] is CatalogPublic
 
 
 def test_orders_depends_on_users_client_contract():
@@ -153,3 +149,59 @@ def test_communities_public_is_backed_by_the_service(session_factory, monkeypatc
         assert CommunitiesPublic(db).community_exists(community_id) is False
 
     assert seen == [community_id]
+
+
+# -------------------------------------------------- integración con Suppliers
+
+def test_orders_depends_on_the_suppliers_client_contract():
+    assert OrderService.__init__.__annotations__["suppliers"] is SuppliersClient
+
+
+def test_suppliers_data_lives_in_the_suppliers_service_not_here():
+    """El catálogo y las solicitudes de compra son de Suppliers (otra base de datos)."""
+    foreign = {"suppliers", "catalog_products", "lot_offers", "purchase_requests", "purchase_request_items"}
+
+    assert not foreign & set(Base.metadata.tables)
+
+
+def test_no_foreign_keys_point_to_suppliers():
+    # Los product_id de los pedidos son referencias lógicas (texto dentro de una
+    # columna JSON), no claves foráneas hacia el catálogo de otro servicio.
+    allowed_targets = set(Base.metadata.tables)
+
+    for table in Base.metadata.tables.values():
+        for foreign_key in table.foreign_keys:
+            assert foreign_key.column.table.name in allowed_targets
+
+    orders = Base.metadata.tables["orders"]
+    assert not any("product" in fk.parent.name for fk in orders.foreign_keys)
+
+
+def test_catalog_module_is_a_stateless_read_facade():
+    """Catalog no guarda nada: sin modelos ni repositorios, solo delega en Suppliers."""
+    assert "catalog" in MODULES
+    assert not (MODULES_DIR / "catalog" / "models").exists()
+    assert not (MODULES_DIR / "catalog" / "repositories").exists()
+
+
+def test_orders_calls_suppliers_through_the_client_contract(
+    client, make_user, make_community, fake_suppliers
+):
+    from app.modules.communities.public import CommunityRole
+
+    user = make_user()
+    community_id = make_community(members=[(user, CommunityRole.MEMBER)])
+    product = fake_suppliers.add_product()
+
+    response = client.post(
+        f"{API}/orders",
+        json={
+            "community_id": str(community_id),
+            "created_by": str(user),
+            "title": "Pedido",
+            "items": [{"product_id": str(product.id), "goal_amount": "10", "unit": "KG"}],
+        },
+    )
+
+    assert response.status_code == 201
+    assert ("get_product", product.id) in fake_suppliers.calls

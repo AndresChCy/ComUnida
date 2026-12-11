@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "users-service"
+version = "0.1.0"
+description = "Microservicio de usuarios y autenticación (FastAPI + FastAPI Users, JWT RS256)"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi==0.165.1",
+    "fastapi-users[sqlalchemy]==15.0.5",
+    "fastapi-users-db-sqlalchemy==7.0.0",
+    "sqlalchemy[asyncio]==2.0.59",
+    "asyncpg==0.32.0",
+    "alembic==1.20.1",
+    "pydantic==2.14.4",
+    "pydantic-settings==2.16.4",
+    "email-validator==2.3.0",
+    "pyjwt==2.15.1",
+    "cryptography==51.0.1",
+    "uvicorn[standard]==0.55.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
+    "httpx==0.29.0",
+    "aiosqlite==0.22.1",
+]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning"]

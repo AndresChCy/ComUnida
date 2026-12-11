@@ -37,3 +37,7 @@ class CommunitiesPublic:
         return community_service.has_role(
             self._db, user_id, community_id, role
         )
+
+    def erase_user_data(self, user_id: UUID) -> dict[str, int]:
+        """Desvincula al usuario (supresión de datos, Ley 21.719). Idempotente."""
+        return community_service.erase_user_data(self._db, user_id)

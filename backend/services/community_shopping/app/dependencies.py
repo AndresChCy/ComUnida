@@ -5,26 +5,36 @@ clientes de otros microservicios, y los conecta entre sí. Ningún servicio
 instancia piezas de otro módulo ni de otro servicio.
 """
 
+from functools import lru_cache
+from uuid import UUID
+
 from fastapi import Depends
 from sqlalchemy.orm import Session
 
-from app.modules.catalog.public import CatalogPublic
+from app.modules.catalog.services.catalog_service import CatalogService
 from app.modules.communities.public import CommunitiesPublic
-from app.modules.orders.public import OrdersPublic
 from app.modules.orders.repositories.order_repository import OrderRepository
 from app.modules.orders.services.order_service import OrderService
-from app.modules.payments.repositories.payment_repository import PaymentRepository
-from app.modules.payments.services.payment_service import PaymentService
-from app.modules.payments.transbank import HttpTransbankClient, TransbankClient
-from uuid import UUID
-
 from app.shared.config import get_settings
 from app.shared.database import get_db
+from app.shared.suppliers_client import RemoteSuppliersClient, SuppliersClient
 from app.shared.users_client import DemoUsersClient, RemoteUsersClient, UsersClient
 
 
 # --- Users (microservicio externo) -------------------------------------------
-# Cliente real pendiente de implementar; en pruebas se sustituye por un mock.
+# Un único cliente por proceso: así reutiliza conexiones y el token de servicio.
+# En pruebas se sustituye por un mock.
+
+@lru_cache
+def get_remote_users_client() -> RemoteUsersClient:
+    settings = get_settings()
+    return RemoteUsersClient(
+        settings.users_service_url,
+        settings.users_client_id,
+        settings.users_secret(),
+        timeout=settings.users_timeout_seconds,
+    )
+
 
 def get_users_client() -> UsersClient:
     settings = get_settings()
@@ -33,7 +43,20 @@ def get_users_client() -> UsersClient:
             UUID(settings.demo_admin_user_id),
             UUID(settings.demo_member_user_id),
         })
-    return RemoteUsersClient()
+    return get_remote_users_client()
+
+
+# --- Suppliers (microservicio externo, por gRPC) ------------------------------
+# Un único cliente por proceso: reutiliza el canal gRPC entre peticiones. En
+# pruebas se sustituye por un mock en memoria (override de `get_suppliers_client`).
+
+@lru_cache
+def _remote_suppliers_client() -> RemoteSuppliersClient:
+    return RemoteSuppliersClient(get_settings())
+
+
+def get_suppliers_client() -> SuppliersClient:
+    return _remote_suppliers_client()
 
 
 # --- Communities ------------------------------------------------------------
@@ -42,12 +65,6 @@ def get_users_client() -> UsersClient:
 
 def get_communities_public(db: Session = Depends(get_db)) -> CommunitiesPublic:
     return CommunitiesPublic(db)
-
-
-# --- Catalog ----------------------------------------------------------------
-
-def get_catalog_public(db: Session = Depends(get_db)) -> CatalogPublic:
-    return CatalogPublic(db)
 
 
 # --- Orders -----------------------------------------------------------------
@@ -60,7 +77,7 @@ def get_order_service(
     repository: OrderRepository = Depends(get_order_repository),
     users: UsersClient = Depends(get_users_client),
     communities: CommunitiesPublic = Depends(get_communities_public),
-    catalog: CatalogPublic = Depends(get_catalog_public),
+    suppliers: SuppliersClient = Depends(get_suppliers_client),
 ) -> OrderService:
     settings = get_settings()
 
@@ -68,48 +85,17 @@ def get_order_service(
         repository,
         users,
         communities,
-        catalog,
+        suppliers,
+        validate_products=settings.suppliers_validate_products,
         shipping_rate_bps=settings.shipping_rate_bps,
         reservation_minutes=settings.reservation_minutes,
-        order_duration_days=settings.order_duration_days,
         payment_hold_minutes=settings.payment_hold_minutes,
     )
 
 
-# --- Payments ---------------------------------------------------------------
+# --- Catalog (fachada de solo lectura del catálogo de Suppliers) -------------
 
-def get_orders_public(
-    service: OrderService = Depends(get_order_service),
-) -> OrdersPublic:
-    return OrdersPublic(service)
-
-
-def get_transbank_client() -> TransbankClient:
-    settings = get_settings()
-
-    return HttpTransbankClient(
-        settings.transbank_base_url,
-        settings.transbank_commerce_code,
-        settings.transbank_api_secret,
-    )
-
-
-def get_payment_repository(db: Session = Depends(get_db)) -> PaymentRepository:
-    return PaymentRepository(db)
-
-
-def get_payment_service(
-    repository: PaymentRepository = Depends(get_payment_repository),
-    orders: OrdersPublic = Depends(get_orders_public),
-    transbank: TransbankClient = Depends(get_transbank_client),
-) -> PaymentService:
-    settings = get_settings()
-
-    return PaymentService(
-        repository,
-        orders,
-        transbank,
-        return_url=f"{settings.public_api_url}/api/v1/payments/return",
-        frontend_url=settings.frontend_url,
-        commerce_code=settings.transbank_commerce_code,
-    )
+def get_catalog_service(
+    suppliers: SuppliersClient = Depends(get_suppliers_client),
+) -> CatalogService:
+    return CatalogService(suppliers)

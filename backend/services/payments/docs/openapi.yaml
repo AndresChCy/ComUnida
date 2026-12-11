@@ -1,0 +1,216 @@
+openapi: 3.1.0
+
+info:
+  title: Payments API
+  version: 0.1.0
+  description: |
+    Contrato del microservicio de pagos (Webpay Plus, pago inmediato). Antes era
+    el módulo `payments` de community_shopping; la ruta y los cuerpos no cambian,
+    solo el servicio (y puerto) que los atiende.
+
+    Este servicio no conoce la base de datos de pedidos: valida y aparta las
+    unidades, y registra el resultado del cobro, llamando a la API interna de
+    community_shopping. Los errores de esas validaciones (403, 404, 409, 422,
+    501) se propagan con el mismo código.
+
+    * `POST /api/v1/payments` exige el JWT de Users (`Authorization: Bearer`) y paga el
+      usuario del token. El gateway reenvía esa ruta; `/api/v1/payments/return` (adonde
+      vuelve Transbank, sin token) también pasa por el gateway pero no forma parte de este contrato.
+    * Los errores de negocio responden `{"detail": "<mensaje>"}` (`ErrorResponse`).
+    * `503`: community_shopping no está disponible.
+
+servers:
+  - url: http://localhost:8000
+    description: API Gateway (único acceso público; el servicio de pagos no publica puerto)
+
+tags:
+  - name: System
+  - name: Payments
+
+paths:
+  /:
+    get:
+      tags: [System]
+      operationId: root
+      summary: Estado del servicio
+      responses:
+        "200":
+          description: El servicio está funcionando
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message: {type: string}
+
+  /health:
+    get:
+      tags: [System]
+      operationId: health
+      summary: Chequeo de salud
+      responses:
+        "200":
+          description: Servicio saludable
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, const: ok}
+
+  /api/v1/payments:
+    post:
+      tags: [Payments]
+      operationId: start_payment
+      summary: Iniciar el pago de mi participación
+      description: |
+        Inicia un pago inmediato con Webpay Plus por **lo que falta pagar** de
+        la persona en el pedido: el total de sus unidades más las unidades
+        extra apartadas, menos lo ya pagado. Antes de crear la transacción en
+        Transbank se bloquea el pedido (si otra persona lo está modificando,
+        espera su turno) y se apartan sus unidades por `PAYMENT_HOLD_MINUTES`
+        (10 por defecto) desde este momento.
+
+        El cliente debe enviar el navegador a `url` con el campo de formulario
+        `token_ws` (método POST). Al terminar, Transbank devuelve al navegador a
+        `GET|POST /api/v1/payments/return` (no forma parte de este contrato
+        JSON), que confirma el pago y redirige al frontend con
+        `?pago=aprobado|rechazado|cancelado|expirado|error&pedido=<order_id>`.
+
+        Un pago aprobado suma lo pagado a la participación y, si cubre el
+        total, pasa a `CAPTURED`; ese pago ya no se reembolsa ni se libera
+        automáticamente (solo se muestra el estado del pedido si vence).
+        Iniciar un pago nuevo deja sin efecto el anterior sin completar.
+
+        Errores: pedido, usuario o participación inexistente (404); no es
+        miembro de la comunidad (403); pedido cerrado, reserva vencida o nada
+        que pagar (409); pedido sin precios (422); Transbank no respondió (502).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PaymentCreate"}
+      responses:
+        "201":
+          description: Pago iniciado; falta que la persona lo complete en Transbank
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PaymentStartResponse"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "502": {$ref: "#/components/responses/BadGateway"}
+        "501": {$ref: "#/components/responses/NotImplementedYet"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+  responses:
+    Unauthorized:
+      description: Falta el token o no es válido
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+    Forbidden:
+      description: El usuario no tiene permiso para esta operación
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+    NotFound:
+      description: El recurso no existe
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+    Conflict:
+      description: La operación choca con el estado actual del recurso
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+    Unprocessable:
+      description: |
+        Datos inválidos. `HTTPValidationError` si el cuerpo o los parámetros no
+        cumplen el esquema; `ErrorResponse` si incumplen una regla de negocio.
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - $ref: "#/components/schemas/HTTPValidationError"
+              - $ref: "#/components/schemas/ErrorResponse"
+    BadGateway:
+      description: La pasarela de pago (Transbank) no respondió o rechazó la solicitud
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+    NotImplementedYet:
+      description: |
+        La integración con el servicio Users aún no está implementada, y esta
+        operación necesita validar usuarios. Temporal.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+    ServiceUnavailable:
+      description: El servicio de pedidos (community_shopping) no está disponible
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+
+  schemas:
+    PaymentStatus:
+      type: string
+      enum: [CREATED, AUTHORIZED, CAPTURED, RELEASED, FAILED]
+      description: |
+        Estado de un intento de pago. `CREATED`: creado en Transbank, esperando
+        que la persona pague. `CAPTURED`: aprobado y cobrado. `FAILED`:
+        rechazado, cancelado, vencido o con error. `AUTHORIZED` y `RELEASED`
+        son de la captura diferida y no se usan hoy.
+    PaymentCreate:
+      type: object
+      required: [order_id]
+      properties:
+        order_id: {type: string, format: uuid}
+        user_id:
+          type: string
+          format: uuid
+          deprecated: true
+          description: Deprecado. Paga el usuario del token; si se envía debe coincidir (403).
+    PaymentStartResponse:
+      type: object
+      required: [id, order_id, amount, status, token, url]
+      properties:
+        id: {type: string, format: uuid}
+        order_id: {type: string, format: uuid}
+        amount: {type: integer, description: Monto a pagar ahora, en pesos chilenos enteros.}
+        status: {$ref: "#/components/schemas/PaymentStatus"}
+        token: {type: string, description: Token de la transacción de Transbank (`token_ws`).}
+        url: {type: string, description: Dirección de Transbank a la que el navegador envía `token_ws` por POST.}
+
+    ErrorResponse:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          type: string
+          description: Mensaje informativo. Los clientes no deben depender de su texto.
+    HTTPValidationError:
+      type: object
+      properties:
+        detail:
+          type: array
+          items: {$ref: "#/components/schemas/ValidationError"}
+    ValidationError:
+      type: object
+      required: [loc, msg, type]
+      properties:
+        loc:
+          type: array
+          items:
+            anyOf:
+              - type: string
+              - type: integer
+        msg: {type: string}
+        type: {type: string}

@@ -1,0 +1,16 @@
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.30,<1.0
+sqlalchemy>=2.0.30,<2.1
+alembic>=1.13,<2.0
+psycopg[binary]>=3.2,<4.0
+pydantic>=2.7,<3.0
+python-dotenv>=1.0,<2.0
+# gRPC. grpcio y grpcio-tools se publican juntos; grpcio-tools genera el código
+# desde el .proto durante el build y fija la versión de protobuf compatible.
+grpcio>=1.66
+grpcio-tools>=1.66
+protobuf>=5.28
+# JWT (RS256/ES256 requieren la extra [crypto])
+PyJWT[crypto]>=2.8,<3.0
+# Plantilla HTML del correo
+Jinja2>=3.1,<4.0

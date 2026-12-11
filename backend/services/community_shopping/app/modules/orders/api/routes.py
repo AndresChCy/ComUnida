@@ -3,15 +3,18 @@ from uuid import UUID
 from fastapi import APIRouter, Depends
 
 from app.dependencies import get_order_service
+from app.shared.auth import Principal, ensure_self, get_principal, resolve_actor
+from app.modules.orders.schemas.purchase import (
+    PurchaseRequestCreate,
+    PurchaseRequestResponse,
+    PurchaseRequestSend,
+)
 from app.modules.orders.schemas.order import (
     OrderCreate,
     OrderResponse,
     OrderStatusUpdate,
-    ParticipantAdd,
     ParticipantCreate,
     ParticipantResponse,
-    QuoteRequest,
-    QuoteResponse,
 )
 from app.modules.orders.services.order_service import OrderService
 from app.shared.schemas import error_responses
@@ -25,27 +28,16 @@ router = APIRouter(tags=["Orders"])
     status_code=201,
     operation_id="create_order",
     summary="Crear un pedido grupal",
-    responses=error_responses(403, 404, 501)
+    responses=error_responses(401, 403, 404, 503)
 )
 def create_order(
     data: OrderCreate,
-    service: OrderService = Depends(get_order_service)
+    service: OrderService = Depends(get_order_service),
+    principal: Principal = Depends(get_principal)
 ):
-    return service.create_order(data)
+    creator = resolve_actor(principal, data.created_by, "created_by")
 
-
-@router.post(
-    "/orders/quote",
-    response_model=QuoteResponse,
-    operation_id="quote_order",
-    summary="Calcular cuánto costaría un pedido (sin crearlo)",
-    responses=error_responses(404)
-)
-def quote_order(
-    data: QuoteRequest,
-    service: OrderService = Depends(get_order_service)
-):
-    return service.quote(data)
+    return service.create_order(data.model_copy(update={"created_by": creator}))
 
 
 @router.get(
@@ -53,7 +45,7 @@ def quote_order(
     response_model=OrderResponse,
     operation_id="get_order",
     summary="Obtener un pedido",
-    responses=error_responses(404)
+    responses=error_responses(401, 404)
 )
 def get_order(
     order_id: UUID,
@@ -67,14 +59,17 @@ def get_order(
     response_model=OrderResponse,
     operation_id="change_order_status",
     summary="Cambiar el estado de un pedido",
-    responses=error_responses(403, 404, 409, 501)
+    responses=error_responses(401, 403, 404, 409, 503)
 )
 def change_order_status(
     order_id: UUID,
     data: OrderStatusUpdate,
-    service: OrderService = Depends(get_order_service)
+    service: OrderService = Depends(get_order_service),
+    principal: Principal = Depends(get_principal)
 ):
-    return service.change_status(order_id, data)
+    actor = resolve_actor(principal, data.user_id, "user_id")
+
+    return service.change_status(order_id, data.model_copy(update={"user_id": actor}))
 
 
 @router.get(
@@ -82,7 +77,7 @@ def change_order_status(
     response_model=list[OrderResponse],
     operation_id="list_community_orders",
     summary="Listar los pedidos de una comunidad",
-    responses=error_responses(404)
+    responses=error_responses(401, 404)
 )
 def list_community_orders(
     community_id: UUID,
@@ -97,30 +92,17 @@ def list_community_orders(
     status_code=201,
     operation_id="join_order",
     summary="Participar en un pedido",
-    responses=error_responses(403, 404, 409, 501)
+    responses=error_responses(401, 403, 404, 409, 503)
 )
 def join_order(
     order_id: UUID,
     data: ParticipantCreate,
-    service: OrderService = Depends(get_order_service)
+    service: OrderService = Depends(get_order_service),
+    principal: Principal = Depends(get_principal)
 ):
-    return service.join_order(order_id, data)
+    participant = resolve_actor(principal, data.user_id, "user_id")
 
-
-@router.patch(
-    "/orders/{order_id}/participants/{user_id}",
-    response_model=ParticipantResponse,
-    operation_id="add_to_participation",
-    summary="Sumar unidades a mi participación",
-    responses=error_responses(403, 404, 409)
-)
-def add_to_participation(
-    order_id: UUID,
-    user_id: UUID,
-    data: ParticipantAdd,
-    service: OrderService = Depends(get_order_service)
-):
-    return service.add_to_participation(order_id, user_id, data)
+    return service.join_order(order_id, data.model_copy(update={"user_id": participant}))
 
 
 @router.get(
@@ -128,7 +110,7 @@ def add_to_participation(
     response_model=list[ParticipantResponse],
     operation_id="list_participants",
     summary="Listar los participantes de un pedido",
-    responses=error_responses(404)
+    responses=error_responses(401, 404)
 )
 def list_participants(
     order_id: UUID,
@@ -142,11 +124,74 @@ def list_participants(
     response_model=ParticipantResponse,
     operation_id="leave_order",
     summary="Retirarse de un pedido",
-    responses=error_responses(404, 409)
+    description="Cada usuario solo puede retirarse a sí mismo (403 si no).",
+    responses=error_responses(401, 403, 404, 409)
 )
 def leave_order(
     order_id: UUID,
     user_id: UUID,
+    service: OrderService = Depends(get_order_service),
+    principal: Principal = Depends(get_principal)
+):
+    ensure_self(principal, user_id)
+
+    return service.leave_order(order_id, user_id)
+
+
+@router.post(
+    "/orders/{order_id}/purchase-requests",
+    response_model=PurchaseRequestResponse,
+    status_code=201,
+    operation_id="create_order_purchase_request",
+    summary="Crear una solicitud de compra al proveedor para un pedido cerrado",
+    responses=error_responses(401, 403, 404, 409, 501, 503)
+)
+def create_order_purchase_request(
+    order_id: UUID,
+    data: PurchaseRequestCreate,
+    service: OrderService = Depends(get_order_service),
+    principal: Principal = Depends(get_principal)
+):
+    actor = resolve_actor(principal, data.user_id, "user_id")
+
+    return PurchaseRequestResponse.model_validate(
+        service.create_purchase_request(order_id, data.model_copy(update={"user_id": actor}))
+    )
+
+
+@router.get(
+    "/orders/{order_id}/purchase-requests",
+    response_model=list[PurchaseRequestResponse],
+    operation_id="list_order_purchase_requests",
+    summary="Listar las solicitudes de compra de un pedido",
+    responses=error_responses(401, 404, 501, 503)
+)
+def list_order_purchase_requests(
+    order_id: UUID,
     service: OrderService = Depends(get_order_service)
 ):
-    return service.leave_order(order_id, user_id)
+    return [
+        PurchaseRequestResponse.model_validate(request)
+        for request in service.list_purchase_requests(order_id)
+    ]
+
+
+@router.post(
+    "/orders/{order_id}/purchase-requests/{request_id}/send",
+    response_model=PurchaseRequestResponse,
+    operation_id="send_order_purchase_request",
+    summary="Enviar al proveedor una solicitud de compra del pedido",
+    responses=error_responses(401, 403, 404, 409, 501, 503)
+)
+def send_order_purchase_request(
+    order_id: UUID,
+    request_id: UUID,
+    data: PurchaseRequestSend,
+    service: OrderService = Depends(get_order_service),
+    principal: Principal = Depends(get_principal)
+):
+    actor = resolve_actor(principal, data.user_id, "user_id")
+
+    return PurchaseRequestResponse.model_validate(
+        service.send_purchase_request(order_id, request_id, data.model_copy(update={"user_id": actor}))
+    )

@@ -94,8 +94,12 @@ def test_creator_who_is_the_community_admin_can_run_the_whole_flow(api, make_use
     assert joined.status_code == 201
 
 
-def test_order_with_multiple_opaque_product_references_and_per_product_limits(api, make_user):
+def test_order_with_multiple_catalog_product_references_and_per_product_limits(
+    api, make_user, fake_suppliers
+):
     admin, member = make_user(), make_user()
+    rice = fake_suppliers.add_product("Arroz grado 1")
+    oil = fake_suppliers.add_product("Aceite de maravilla", supplier_name="Distribuidora Norte")
     community = api.post(
         f"{API}/communities/",
         json={"name": "Compra de prueba", "location": "Concepción", "created_by": str(admin)},
@@ -105,7 +109,8 @@ def test_order_with_multiple_opaque_product_references_and_per_product_limits(ap
         json={"user_id": str(member), "acting_user_id": str(admin)},
     )
 
-    # Estos IDs no existen en ningún servicio: Orders solo los conserva como referencias.
+    # Los product_id son referencias lógicas al catálogo de Suppliers: se verifican
+    # al crear el pedido y se guarda un snapshot del proveedor y el nombre.
     order_response = api.post(
         f"{API}/orders",
         json={
@@ -113,31 +118,33 @@ def test_order_with_multiple_opaque_product_references_and_per_product_limits(ap
             "created_by": str(admin),
             "title": "Canasta comunitaria",
             "items": [
-                {"product_id": "prod-demo-001", "goal_amount": "10", "unit": "KG"},
-                {"product_id": "prod-demo-002", "goal_amount": "5", "unit": "L"},
+                {"product_id": str(rice.id), "goal_amount": "10", "unit": "KG"},
+                {"product_id": str(oil.id), "goal_amount": "5", "unit": "L"},
             ],
         },
     )
     assert order_response.status_code == 201, order_response.text
     order = order_response.json()
-    assert [item["product_id"] for item in order["items"]] == ["prod-demo-001", "prod-demo-002"]
+    assert [item["product_id"] for item in order["items"]] == [str(rice.id), str(oil.id)]
+    assert [item["product_name"] for item in order["items"]] == ["Arroz grado 1", "Aceite de maravilla"]
+    assert order["items"][0]["supplier_id"] == str(rice.supplier.id)
 
     joined = api.post(
         f"{API}/orders/{order['id']}/participants",
         json={
             "user_id": str(member),
             "items": [
-                {"product_id": "prod-demo-001", "quantity": "4"},
-                {"product_id": "prod-demo-002", "quantity": "2"},
+                {"product_id": str(rice.id), "quantity": "4"},
+                {"product_id": str(oil.id), "quantity": "2"},
             ],
         },
     )
     assert joined.status_code == 201, joined.text
     assert len(joined.json()["item_quantities"]) == 2
 
-    exceeds_only_arroz = api.post(
+    exceeds_only_rice = api.post(
         f"{API}/orders/{order['id']}/participants",
-        json={"user_id": str(admin), "items": [{"product_id": "prod-demo-001", "quantity": "7"}]},
+        json={"user_id": str(admin), "items": [{"product_id": str(rice.id), "quantity": "7"}]},
     )
     # El límite se comprueba por producto (4 + 7 > 10), aunque el pedido tenga más líneas.
-    assert exceeds_only_arroz.status_code == 409
+    assert exceeds_only_rice.status_code == 409

@@ -1,0 +1,14 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.coverage
+*.db
+
+# Código generado desde el .proto: se genera en el build (ver README).
+# Depende de la versión de protobuf instalada, por eso no se versiona.
+app/proto/*_pb2.py
+app/proto/*_pb2_grpc.py
+app/proto/*_pb2.pyi
+app/proto/*_pb2_grpc.pyi

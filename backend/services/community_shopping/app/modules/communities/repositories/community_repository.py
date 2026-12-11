@@ -102,3 +102,20 @@ def add_member(db: Session, member: CommunityMember):
     db.refresh(member)
 
     return member
+
+
+# --- Supresión de datos de un usuario (Ley 21.719) ---------------------------
+
+def erase_user(db: Session, user_id) -> dict[str, int]:
+    """Desvincula al usuario de las comunidades. Idempotente; hace commit."""
+    memberships = db.query(CommunityMember).filter(
+        CommunityMember.user_id == user_id
+    ).delete(synchronize_session=False)
+
+    communities = db.query(Community).filter(
+        Community.created_by == user_id
+    ).update({Community.created_by: None}, synchronize_session=False)
+
+    db.commit()
+
+    return {"memberships_removed": memberships, "communities_unlinked": communities}

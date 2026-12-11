@@ -1,0 +1,5248 @@
+# Referencia de la API pública. La coherencia de rutas y accesos con el gateway la verifica
+# tests/test_openapi_docs.py. Guía de uso: GUIA.md
+openapi: 3.1.0
+info:
+  title: ComUnida API
+  version: 1.0.0
+  description: |
+    API pública de ComUnida: compras comunitarias (comunidades, pedidos grupales, catálogo de
+    proveedores, pagos con Webpay Plus) y la cuenta de cada persona. **Todo el backend se usa a través
+    de esta única dirección**; no hay que conocer ni llamar a nada más.
+
+    Esta es la referencia de cada endpoint. Para aprender el flujo completo (registrarse, iniciar
+    sesión, crear un pedido, pagar) lea `GUIA.md`.
+
+    ## Cómo se usa
+
+    1. Cree una cuenta (`POST /api/v1/auth/register`) e inicie sesión (`POST /api/v1/auth/login`): devuelve
+       un `access_token`.
+    2. Envíelo en **todas** las demás peticiones: `Authorization: Bearer <access_token>`. Solo son
+       públicos el registro, el inicio de sesión, la recuperación de contraseña, la verificación de
+       correo, el retorno de Webpay y `/health`.
+    3. El token dura 30 minutos por defecto y **no hay renovación**: al vencer (`401`) se vuelve a iniciar
+       sesión. El token identifica a quien actúa: ningún endpoint pide «mi id» en el cuerpo (los campos
+       `created_by`, `user_id` y `acting_user_id` están deprecados; si se envían deben ser los del token, si
+       no, `403`).
+
+    ## Convenciones
+
+    * Base: `/api/v1`. Cuerpos `application/json` (salvo el inicio de sesión, que es un formulario).
+      Identificadores: UUID. Fechas: ISO 8601; las que se envían **deben** llevar zona horaria.
+    * **Cantidades** (`goal_amount`, `quantity`): se envían como número o texto, y se reciben **siempre
+      como texto con 3 decimales** (`"10.000"`). **Importes de proveedor**: texto con 2 decimales
+      (`"8000.00"`). **Pesos que paga una persona** (`amount`, `amount_due`): enteros en pesos chilenos.
+    * Barra final: `/communities` y `/communities/` son equivalentes. Para el resto de rutas no se usa barra final.
+    * Los listados devuelven todo (sin paginación), salvo los marcados con `limit`/`offset`.
+    * Ignore los campos desconocidos de las respuestas: pueden añadirse sin cambiar de versión. Los
+      estados (`status`) pueden ganar valores nuevos: tolérelos.
+    * `X-Request-ID`: cada respuesta lo trae. Puede enviar el suyo (8–64 caracteres alfanuméricos o `-`);
+      si no, se genera. Indíquelo al reportar un problema.
+    * Cuerpo máximo: 1 MiB. CORS: solo para los orígenes autorizados del despliegue.
+
+    ## Errores
+
+    Los errores de negocio responden `{"detail": "<texto>"}`. **Decida por el código HTTP, no por el
+    texto** (salvo los códigos en MAYÚSCULAS, que sí son estables).
+
+    | Código | Cuándo |
+    |---|---|
+    | `400` | Solo en cuenta/autenticación: `detail` es un código (`LOGIN_BAD_CREDENTIALS`, …) o `{code, reason}` |
+    | `401` | `MISSING_TOKEN` (sin cabecera Bearer) o `INVALID_TOKEN` (firma, vencimiento, emisor o destinatario inválidos). Incluye `WWW-Authenticate: Bearer` |
+    | `403` | Permiso de negocio (no es miembro, no es el creador…), o `ADMIN_REQUIRED` en `/admin` |
+    | `404` | No existe, o está inactivo. Las rutas que no existen en esta API también dan `{"detail": "NOT_FOUND"}` |
+    | `409` | Choca con el estado actual (pedido cerrado, participación duplicada, meta superada…) |
+    | `413` | `PAYLOAD_TOO_LARGE`: el cuerpo supera 1 MiB |
+    | `422` | Cuerpo inválido (`detail` es una lista `{loc, msg, type}`) o regla de negocio (`detail` es texto) |
+    | `429` | Demasiados intentos en login/registro/recuperación. Espere `Retry-After` segundos |
+    | `501` | Función no configurada en este despliegue (`ADMIN_NOT_CONFIGURED`, o el catálogo no está conectado) |
+    | `502` / `504` | `UPSTREAM_UNAVAILABLE` / `UPSTREAM_TIMEOUT`: un componente interno no respondió. Reintente |
+    | `503` | Un componente del que depende la operación no está disponible (`USERS_UNAVAILABLE`…). **No** significa que el recurso no exista. Reintente |
+
+    Las escrituras no son idempotentes: repetir un `POST` que falló por `502`/`503`/`504` puede duplicar
+    el efecto si el primer intento sí llegó a ejecutarse; consulte el estado antes de reintentar.
+servers:
+- url: http://localhost:8000
+  description: Desarrollo local (Docker Compose)
+tags:
+- name: Autenticación
+  description: Registro, inicio de sesión, recuperación de contraseña y verificación de correo. Casi todo
+    es público.
+- name: Mi cuenta
+  description: Perfil de la persona autenticada y su solicitud de supresión de datos.
+- name: Comunidades
+  description: Grupos de personas que compran juntas. Quien crea una comunidad queda como su administrador.
+- name: Pedidos
+  description: 'Pedidos grupales dentro de una comunidad: participantes, cantidades, estados y solicitudes
+    de compra al proveedor.'
+- name: Catálogo
+  description: Productos comprables, con su proveedor y sus lotes (solo lectura). Los `id` se usan al
+    crear pedidos.
+- name: Pagos
+  description: Pago de la participación de una persona en un pedido con Webpay Plus.
+- name: Composición
+  description: Respuestas que reúnen varios datos en una sola llamada.
+- name: Administración de usuarios
+  description: 'Solo administradores: usuarios y roles de la plataforma.'
+- name: Protección de datos
+  description: 'Solo quien tenga el rol `data-protection-officer` (ser administrador no basta): gestión
+    de las solicitudes de supresión de datos (Ley 21.719).'
+- name: 'Admin: proveedores'
+  description: 'Solo administradores: alta y mantenimiento de proveedores mayoristas.'
+- name: 'Admin: catálogo'
+  description: 'Solo administradores: productos de cada proveedor y sus ofertas de lote (cantidad y precio).'
+- name: 'Admin: solicitudes de compra'
+  description: 'Solo administradores: solicitudes de compra a proveedores y su envío por correo.'
+- name: Salud
+  description: Estado del servicio. Públicos.
+security:
+- bearerAuth: []
+paths:
+  /api/v1/communities:
+    get:
+      tags:
+      - Comunidades
+      operationId: list_communities
+      summary: Listar las comunidades activas
+      description: Devuelve solo comunidades con `is_active = true`. Sin paginación.
+      responses:
+        '200':
+          description: Lista de comunidades (puede ser vacía)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CommunityResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+    post:
+      tags:
+      - Comunidades
+      operationId: create_community
+      summary: Crear una comunidad
+      description: |
+        Crea la comunidad y registra al creador como miembro ACTIVE con rol
+        ADMIN, en una sola transacción. Quien crea (la persona del token) debe ser un usuario activo (404 si no). `name` y `location` se recortan y no
+        pueden quedar vacíos; `location` es la dirección de la comunidad.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CommunityCreate'
+      responses:
+        '201':
+          description: Comunidad creada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommunityResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/communities/{community_id}:
+    get:
+      tags:
+      - Comunidades
+      operationId: get_community
+      summary: Obtener una comunidad
+      description: Una comunidad inactiva se trata como inexistente (404).
+      parameters:
+      - $ref: '#/components/parameters/CommunityId'
+      responses:
+        '200':
+          description: La comunidad
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommunityResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/communities/{community_id}/members:
+    get:
+      tags:
+      - Comunidades
+      operationId: list_members
+      summary: Listar los miembros de una comunidad
+      description: |
+        Todas las membresías de la comunidad, sea cual sea su estado, por
+        `joined_at` ascendente. 404 si la comunidad no existe.
+      parameters:
+      - $ref: '#/components/parameters/CommunityId'
+      responses:
+        '200':
+          description: Miembros de la comunidad
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MemberResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+    post:
+      tags:
+      - Comunidades
+      operationId: add_member
+      summary: Incorporar un miembro
+      description: |
+        Orden de validación: comunidad (404), quien actúa es ADMIN activo
+        de la comunidad (403), el usuario existe y está activo (404),
+        el usuario no tiene ya una membresía en esa comunidad, en cualquier
+        estado (409). Un usuario nunca puede tener dos membresías en la misma
+        comunidad (restricción única en la base de datos).
+      parameters:
+      - $ref: '#/components/parameters/CommunityId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberCreate'
+      responses:
+        '201':
+          description: Miembro incorporado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/users/{user_id}/communities:
+    get:
+      tags:
+      - Comunidades
+      operationId: list_user_communities
+      summary: Listar las comunidades de un usuario
+      description: |
+        Comunidades activas donde el usuario es miembro ACTIVE, ordenadas por
+        nombre. 404 si el usuario no existe o está inactivo.
+      parameters:
+      - $ref: '#/components/parameters/UserId'
+      responses:
+        '200':
+          description: Comunidades del usuario
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CommunityResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/orders:
+    post:
+      tags:
+      - Pedidos
+      operationId: create_order
+      summary: Crear un pedido grupal
+      description: |
+        Validaciones, en este orden:
+        1. quien crea (la persona del token) es un usuario activo, si no 404.
+        2. `community_id` existe y está activa, si no 404.
+        3. quien crea es miembro activo de la comunidad, si no 403.
+        4. `closing_at`, si viene, es futura, si no 422 (`ErrorResponse`).
+
+        El pedido nace en estado `OPEN`. El creador NO queda inscrito como
+        participante automáticamente.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderCreate'
+      responses:
+        '201':
+          description: Pedido creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/orders/{order_id}:
+    get:
+      tags:
+      - Pedidos
+      operationId: get_order
+      summary: Obtener un pedido
+      parameters:
+      - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: El pedido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/orders/{order_id}/status:
+    patch:
+      tags:
+      - Pedidos
+      operationId: change_order_status
+      summary: Cambiar el estado de un pedido
+      description: |
+        Solo el creador del pedido o un ADMIN de su comunidad puede cambiar el
+        estado (403). Transiciones permitidas; cualquier otra es 409:
+
+        | Desde | Hacia permitido |
+        |---|---|
+        | `OPEN` | `CLOSED`, `CANCELLED` |
+        | `CLOSED` | `COMPLETED`, `CANCELLED` |
+        | `COMPLETED` | (ninguna, estado final) |
+        | `CANCELLED` | (ninguna, estado final) |
+
+        Orden de validación: pedido (404), usuario activo (404), permiso (403),
+        transición (409).
+      parameters:
+      - $ref: '#/components/parameters/OrderId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderStatusUpdate'
+      responses:
+        '200':
+          description: Pedido con su nuevo estado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/communities/{community_id}/orders:
+    get:
+      tags:
+      - Pedidos
+      operationId: list_community_orders
+      summary: Listar los pedidos de una comunidad
+      description: Del más reciente al más antiguo. Sin paginación. 404 si la comunidad no existe.
+      parameters:
+      - $ref: '#/components/parameters/CommunityId'
+      responses:
+        '200':
+          description: Pedidos de la comunidad (puede ser vacía)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/OrderResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/orders/{order_id}/participants:
+    get:
+      tags:
+      - Pedidos
+      operationId: list_participants
+      summary: Listar los participantes de un pedido
+      description: |
+        Incluye a quienes se retiraron (`status = WITHDRAWN`), como historial.
+        Ordenados por `joined_at` ascendente.
+      parameters:
+      - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: Participantes del pedido
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ParticipantResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+    post:
+      tags:
+      - Pedidos
+      operationId: join_order
+      summary: Participar en un pedido
+      description: |
+        Validaciones: pedido (404), usuario activo (404), miembro de la
+        comunidad del pedido (403). Luego, ya con el pedido bloqueado para
+        serializar participaciones simultáneas, todas con 409:
+        1. El pedido debe estar abierto: estado `OPEN` y `closing_at` no vencida.
+        2. El usuario no puede tener ya una participación `ACTIVE`.
+        3. **Regla de la meta:** la suma de `quantity` de los participantes
+           `ACTIVE` más la solicitada no puede superar `goal_amount`. Igualarla
+           sí está permitido.
+
+        Quien se retiró (`WITHDRAWN`) y vuelve a participar reutiliza su misma
+        fila: el `id` se conserva, pasa a `ACTIVE` con la nueva `quantity` y se
+        reinicia `joined_at`. Se valida de nuevo contra la meta.
+      parameters:
+      - $ref: '#/components/parameters/OrderId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ParticipantCreate'
+      responses:
+        '201':
+          description: Participación registrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ParticipantResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/orders/{order_id}/participants/{user_id}:
+    delete:
+      tags:
+      - Pedidos
+      operationId: leave_order
+      summary: Retirarse de un pedido
+      description: |
+        El participante pasa a `WITHDRAWN` (la fila se conserva) y su cantidad
+        deja de contar para la meta. Solo es posible mientras el pedido esté
+        abierto. `user_id` es el usuario que se retira.
+
+        Errores: pedido o participación inexistente (404); ya se había retirado
+        o el pedido está cerrado (409).
+      parameters:
+      - $ref: '#/components/parameters/OrderId'
+      - $ref: '#/components/parameters/UserId'
+      responses:
+        '200':
+          description: Participación con estado `WITHDRAWN`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ParticipantResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/orders/{order_id}/purchase-requests:
+    post:
+      tags:
+      - Pedidos
+      operationId: create_order_purchase_request
+      summary: Crear una solicitud de compra al proveedor para un pedido cerrado
+      description: |
+        Pide al proveedor comprar lotes de los productos del pedido. El pedido es
+        solo la referencia lógica (`source_order_id`); la solicitud, sus precios y su estado los gestiona el proveedor. Nace en estado `DRAFT`: enviarla al proveedor
+        es otra operación. Una solicitud va a UN proveedor; si el pedido tiene
+        productos de varios, se crea una solicitud por proveedor.
+
+        Validaciones, en este orden:
+        1. El pedido existe, si no 404.
+        2. quien actúa (la persona del token) es un usuario activo, si no 404.
+        3. quien actúa es el creador del pedido o admin de la comunidad, si no 403.
+        4. El pedido está `CLOSED`, si no 409.
+        5. Cada línea es de un producto del pedido (422), con un lote vigente de
+           ese producto (404), y todas las líneas del mismo proveedor (422).
+        6. No hay otra solicitud vigente (`DRAFT`, `PENDING_SEND`, `SENT`,
+           `CONFIRMED` o `FAILED`) de este pedido al mismo proveedor, si no 409.
+           Una `CANCELLED` o `REJECTED` libera el pedido.
+
+        El cliente solo indica lote y número de lotes: NO acepta precios (422).
+        El sistema calcula el total con los precios vigentes.
+      parameters:
+      - $ref: '#/components/parameters/OrderId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PurchaseRequestCreate'
+      responses:
+        '201':
+          description: Solicitud creada (estado `DRAFT`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseRequestResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '501':
+          $ref: '#/components/responses/NotImplementedYet'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+    get:
+      tags:
+      - Pedidos
+      operationId: list_order_purchase_requests
+      summary: Listar las solicitudes de compra de un pedido
+      description: Las consulta por `source_order_id`. 404 si el pedido no existe.
+      parameters:
+      - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: Solicitudes del pedido (puede ser vacía)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PurchaseRequestResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '501':
+          $ref: '#/components/responses/NotImplementedYet'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/orders/{order_id}/purchase-requests/{request_id}/send:
+    post:
+      tags:
+      - Pedidos
+      operationId: send_order_purchase_request
+      summary: Enviar al proveedor una solicitud de compra del pedido
+      description: |
+        Envía la solicitud al proveedor por correo. Es idempotente: si ya
+        está `SENT` no se vuelve a enviar. `SENT` solo significa que el correo
+        salió, no que el proveedor haya aceptado la compra. Si el envío falla,
+        503; la solicitud queda `FAILED` y se puede reintentar.
+
+        Validaciones: pedido existente (404), usuario activo (404), creador o admin
+        (403), pedido no cancelado (409), y la solicitud pertenece a ESTE pedido
+        (si no 404).
+      parameters:
+      - $ref: '#/components/parameters/OrderId'
+      - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PurchaseRequestSend'
+      responses:
+        '200':
+          description: Solicitud enviada (estado `SENT`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseRequestResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '501':
+          $ref: '#/components/responses/NotImplementedYet'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/catalog:
+    get:
+      tags:
+      - Catálogo
+      operationId: list_catalog
+      summary: Catálogo de productos de los proveedores
+      description: |
+        Catálogo de SOLO LECTURA de los proveedores. Muestra lo comprable (producto activo, de un proveedor activo,
+        con al menos un lote activo). Los `id` de producto son los que se usan en
+        `OrderCreate.items[].product_id`. Productos de distintos proveedores no se
+        agrupan, aunque coincidan en nombre o marca.
+      parameters:
+      - name: supplier_id
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - name: category
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: name
+        in: query
+        required: false
+        description: Contiene este texto, sin distinguir mayúsculas.
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 500
+          default: 100
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      responses:
+        '200':
+          description: Productos con su proveedor y sus lotes (puede ser vacía)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CatalogProductResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '501':
+          $ref: '#/components/responses/NotImplementedYet'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/catalog/{product_id}:
+    get:
+      tags:
+      - Catálogo
+      operationId: get_catalog_product
+      summary: Obtener un producto del catálogo con sus lotes
+      description: 404 si no existe o no está disponible (producto o proveedor desactivado).
+      parameters:
+      - $ref: '#/components/parameters/ProductId'
+      responses:
+        '200':
+          description: El producto
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogProductResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '501':
+          $ref: '#/components/responses/NotImplementedYet'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/payments:
+    post:
+      tags:
+      - Pagos
+      operationId: start_payment
+      summary: Iniciar el pago de mi participación
+      description: |
+        Inicia un pago inmediato con Webpay Plus por **lo que falta pagar** de
+        la persona en el pedido: el total de sus unidades más las unidades
+        extra apartadas, menos lo ya pagado. Antes de crear la transacción en
+        Transbank se bloquea el pedido (si otra persona lo está modificando,
+        espera su turno) y se apartan sus unidades por `PAYMENT_HOLD_MINUTES`
+        (10 por defecto) desde este momento.
+
+        El cliente debe enviar el navegador a `url` con el campo de formulario
+        `token_ws` (método POST). Al terminar, Transbank devuelve al navegador a
+        `GET|POST /api/v1/payments/return` (no forma parte de este contrato
+        JSON), que confirma el pago y redirige al frontend con
+        `?pago=aprobado|rechazado|cancelado|expirado|error&pedido=<order_id>`.
+
+        Un pago aprobado suma lo pagado a la participación y, si cubre el
+        total, pasa a `CAPTURED`; ese pago ya no se reembolsa ni se libera
+        automáticamente (solo se muestra el estado del pedido si vence).
+        Iniciar un pago nuevo deja sin efecto el anterior sin completar.
+
+        Errores: pedido, usuario o participación inexistente (404); no es
+        miembro de la comunidad (403); pedido cerrado, reserva vencida o nada
+        que pagar (409); pedido sin precios (422); Transbank no respondió (502).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentCreate'
+      responses:
+        '201':
+          description: Pago iniciado; falta que la persona lo complete en Transbank
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentStartResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '501':
+          $ref: '#/components/responses/NotImplementedYet'
+        '502':
+          $ref: '#/components/responses/PaymentProviderError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/auth/register:
+    post:
+      tags:
+      - Autenticación
+      operationId: register
+      summary: Crear una cuenta
+      description: |
+        Registra a una persona. No inicia sesión: después hay que llamar a `login`. La contraseña debe tener entre 10 y 128 caracteres y no contener el correo.
+
+        * El **RUT** se acepta con o sin puntos y guion (`12.345.678-5`, `123456785`) y se valida (módulo 11);
+          se guarda normalizado (`12345678-5`). Un RUT o un correo ya registrados dan `400`.
+        * Los campos de privilegio (`is_superuser`, etc.) se ignoran: nadie se hace administrador registrándose.
+        * Según el despliegue puede exigirse verificar el correo antes de iniciar sesión
+          (`request-verify-token` y `verify`).
+        * Limitado por intentos (`429`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserCreate'
+            example:
+              email: ana@example.cl
+              password: una-clave-larga-123
+              rut: 12.345.678-5
+              first_name: Ana
+              last_name: Pérez
+              phone: '+56912345678'
+      responses:
+        '201':
+          description: Cuenta creada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserPublic'
+        '400':
+          description: '`detail`: `REGISTER_USER_ALREADY_EXISTS` (correo ya registrado), `USER_RUT_ALREADY_EXISTS`,
+            o `{"code": "REGISTER_INVALID_PASSWORD", "reason": "…"}`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthError'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          description: 'Cuerpo inválido: correo mal formado, RUT inválido (formato o dígito verificador),
+            teléfono fuera de 8–15 dígitos, campos vacíos.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '429':
+          description: Demasiados intentos desde esta IP. Espere `Retry-After` segundos.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthError'
+          headers:
+            Retry-After:
+              description: Segundos que hay que esperar.
+              schema:
+                type: integer
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+      security: []
+  /api/v1/auth/login:
+    post:
+      tags:
+      - Autenticación
+      operationId: login
+      summary: Iniciar sesión y obtener el token
+      description: |
+        Formulario `application/x-www-form-urlencoded` con `username` (**el correo**) y `password`. Devuelve
+        el `access_token` (JWT) que se envía como `Authorization: Bearer <access_token>` en el resto de la API.
+
+        * Dura 30 minutos por defecto (el `exp` está dentro del JWT). **No hay renovación**: al recibir `401`,
+          vuelva a iniciar sesión.
+        * Un token sigue siendo válido hasta que vence aunque la cuenta se desactive; las operaciones de
+          escritura sí comprueban que la cuenta siga activa.
+        * Limitado por IP y por cuenta (por defecto 10 intentos por minuto): `429` con `Retry-After`.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/LoginForm'
+      responses:
+        '200':
+          description: Sesión iniciada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BearerResponse'
+        '400':
+          description: '`detail`: `LOGIN_BAD_CREDENTIALS` (correo o contraseña incorrectos, o cuenta desactivada)
+            o `LOGIN_USER_NOT_VERIFIED` (falta verificar el correo, si el despliegue lo exige).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthError'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          description: Faltan `username` o `password`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '429':
+          description: Demasiados intentos. Espere `Retry-After` segundos.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthError'
+          headers:
+            Retry-After:
+              description: Segundos que hay que esperar.
+              schema:
+                type: integer
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+      security: []
+  /api/v1/auth/logout:
+    post:
+      tags:
+      - Autenticación
+      operationId: logout
+      summary: Cerrar sesión
+      description: |
+        Requiere token. **El servidor no invalida el token** (es un JWT sin estado): el cierre de sesión real
+        es descartarlo en el cliente. El token sigue siendo válido hasta su vencimiento.
+      responses:
+        '200':
+          description: Sesión cerrada (el cliente debe descartar el token)
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/auth/forgot-password:
+    post:
+      tags:
+      - Autenticación
+      operationId: forgot_password
+      summary: Pedir un correo para restablecer la contraseña
+      description: |
+        Envía al correo un enlace/token de un solo uso (válido 1 hora por defecto). **Responde `202` exista o no la
+        cuenta**, para no revelar qué correos están registrados.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ForgotPasswordRequest'
+      responses:
+        '202':
+          description: Solicitud recibida (siempre, exista o no la cuenta)
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          description: Correo mal formado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '429':
+          description: Demasiados intentos. Espere `Retry-After` segundos.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthError'
+          headers:
+            Retry-After:
+              description: Segundos que hay que esperar.
+              schema:
+                type: integer
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+      security: []
+  /api/v1/auth/reset-password:
+    post:
+      tags:
+      - Autenticación
+      operationId: reset_password
+      summary: Fijar una contraseña nueva con el token del correo
+      description: |
+        Recibe el `token` que llegó por correo y la `password` nueva. La contraseña debe tener entre 10 y 128 caracteres y no contener el correo.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetPasswordRequest'
+      responses:
+        '200':
+          description: Contraseña cambiada
+        '400':
+          description: '`detail`: `RESET_PASSWORD_BAD_TOKEN` (token inválido o vencido) o `{"code": "RESET_PASSWORD_INVALID_PASSWORD",
+            "reason": "…"}`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthError'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          description: Cuerpo inválido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '429':
+          description: Demasiados intentos. Espere `Retry-After` segundos.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthError'
+          headers:
+            Retry-After:
+              description: Segundos que hay que esperar.
+              schema:
+                type: integer
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+      security: []
+  /api/v1/auth/request-verify-token:
+    post:
+      tags:
+      - Autenticación
+      operationId: request_verify_token
+      summary: Pedir un correo para verificar la cuenta
+      description: |
+        Envía un token de verificación al correo (válido 24 horas por defecto). Responde `202` exista o no la cuenta.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestVerifyTokenRequest'
+      responses:
+        '202':
+          description: Solicitud recibida
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          description: Correo mal formado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '429':
+          description: Demasiados intentos. Espere `Retry-After` segundos.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthError'
+          headers:
+            Retry-After:
+              description: Segundos que hay que esperar.
+              schema:
+                type: integer
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+      security: []
+  /api/v1/auth/verify:
+    post:
+      tags:
+      - Autenticación
+      operationId: verify_email
+      summary: Verificar el correo con el token recibido
+      description: |
+        Marca la cuenta como verificada (`is_verified = true`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyRequest'
+      responses:
+        '200':
+          description: Correo verificado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserPublic'
+        '400':
+          description: '`detail`: `VERIFY_USER_BAD_TOKEN` (token inválido o vencido) o `VERIFY_USER_ALREADY_VERIFIED`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthError'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          description: Cuerpo inválido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '429':
+          description: Demasiados intentos. Espere `Retry-After` segundos.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthError'
+          headers:
+            Retry-After:
+              description: Segundos que hay que esperar.
+              schema:
+                type: integer
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+      security: []
+  /api/v1/users/me:
+    get:
+      tags:
+      - Mi cuenta
+      operationId: get_me
+      summary: Ver mi perfil
+      description: |
+        Datos de la persona autenticada, incluidos sus roles de plataforma y si es administrador (`is_superuser`).
+      responses:
+        '200':
+          description: Mi perfil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+    patch:
+      tags:
+      - Mi cuenta
+      operationId: update_me
+      summary: Editar mi perfil
+      description: |
+        Actualización parcial: solo se cambian los campos enviados. Se puede cambiar `email`, `password`,
+        `first_name`, `last_name` y `phone`. La contraseña debe tener entre 10 y 128 caracteres y no contener el correo. El RUT y los privilegios no se pueden cambiar aquí.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserUpdate'
+      responses:
+        '200':
+          description: Perfil actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserRead'
+        '400':
+          description: '`detail`: `USER_ALREADY_EXISTS` (el correo ya es de otra cuenta) o `{"code": "INVALID_PASSWORD",
+            "reason": "…"}`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          description: Cuerpo inválido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/users/me/erasure-requests:
+    get:
+      tags:
+      - Mi cuenta
+      operationId: list_my_erasure_requests
+      summary: Ver mis solicitudes de supresión de datos
+      description: |
+        Solicitudes que la persona autenticada ha abierto para suprimir sus datos, con su estado y plazo.
+      responses:
+        '200':
+          description: Mis solicitudes
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ErasureRequestPublic'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+    post:
+      tags:
+      - Mi cuenta
+      operationId: request_my_erasure
+      summary: Solicitar la supresión de mi cuenta y mis datos
+      description: |
+        **No borra nada**: abre una solicitud que el oficial de protección de datos resuelve dentro de 30 días
+        corridos (Ley 21.719). Pide la contraseña para confirmar la identidad. Solo puede haber una solicitud
+        abierta a la vez.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SelfErasureRequestCreate'
+      responses:
+        '202':
+          description: Solicitud abierta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErasureRequestPublic'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: '`detail`: `REAUTHENTICATION_FAILED` (la contraseña no es la de la cuenta).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: '`detail`: `ERASURE_REQUEST_ALREADY_OPEN`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          description: Cuerpo inválido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '429':
+          description: Demasiados intentos de contraseña. Espere `Retry-After` segundos.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthError'
+          headers:
+            Retry-After:
+              description: Segundos que hay que esperar.
+              schema:
+                type: integer
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/users:
+    get:
+      tags:
+      - Administración de usuarios
+      operationId: list_users
+      summary: Listar usuarios
+      description: |
+        Solo administradores. Paginado (`limit` 1–200, por defecto 50). `q` busca en correo y nombre.
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      - name: is_active
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+      - name: q
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 100
+          - type: 'null'
+        description: Busca en correo y nombre
+      responses:
+        '200':
+          description: Página de usuarios
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 'No es administrador. `detail`: `FORBIDDEN`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Parámetros inválidos.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/users/{user_id}:
+    get:
+      tags:
+      - Administración de usuarios
+      operationId: get_user
+      summary: Ver un usuario
+      description: |
+        La propia persona o un administrador.
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: El usuario
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: '`detail`: `FORBIDDEN` (no es usted ni es administrador).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: '`detail`: `USER_NOT_FOUND`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: '`user_id` no es un UUID.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+    patch:
+      tags:
+      - Administración de usuarios
+      operationId: update_user
+      summary: Editar un usuario (administrador)
+      description: |
+        Solo administradores. Actualización parcial; a diferencia de `PATCH /users/me` permite cambiar `rut`,
+        `is_active`, `is_verified` e `is_superuser`. Un administrador no puede quitarse a sí mismo el acceso
+        (`400` `ADMIN_CANNOT_REVOKE_OWN_ACCESS`).
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminUserUpdate'
+      responses:
+        '200':
+          description: Usuario actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserRead'
+        '400':
+          description: '`detail`: `ADMIN_CANNOT_REVOKE_OWN_ACCESS`, `USER_ALREADY_EXISTS`, `USER_RUT_ALREADY_EXISTS`
+            o `{"code": "INVALID_PASSWORD", "reason": "…"}`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 'No es administrador. `detail`: `FORBIDDEN`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: '`detail`: `USER_NOT_FOUND`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          description: Cuerpo inválido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+    delete:
+      tags:
+      - Administración de usuarios
+      operationId: deactivate_user
+      summary: Desactivar un usuario (administrador)
+      description: |
+        Baja lógica (`is_active = false`): no borra datos ni cierra los tokens ya emitidos, que valen hasta vencer. Un administrador no puede desactivarse a sí mismo.
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '204':
+          description: Usuario desactivado
+        '400':
+          description: '`detail`: `ADMIN_CANNOT_REVOKE_OWN_ACCESS`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 'No es administrador. `detail`: `FORBIDDEN`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: '`detail`: `USER_NOT_FOUND`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/roles:
+    get:
+      tags:
+      - Administración de usuarios
+      operationId: list_roles
+      summary: Listar roles
+      description: |
+        Solo administradores. Los roles son etiquetas de plataforma (p. ej. `data-protection-officer`); los permisos dentro de una comunidad no son roles de plataforma.
+      responses:
+        '200':
+          description: Roles
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RoleRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 'No es administrador. `detail`: `FORBIDDEN`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+    post:
+      tags:
+      - Administración de usuarios
+      operationId: create_role
+      summary: Crear un rol
+      description: |
+        Solo administradores.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoleCreate'
+      responses:
+        '201':
+          description: Rol creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 'No es administrador. `detail`: `FORBIDDEN`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: '`detail`: `ROLE_ALREADY_EXISTS`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          description: Cuerpo inválido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/roles/{role_id}:
+    patch:
+      tags:
+      - Administración de usuarios
+      operationId: update_role
+      summary: Editar un rol
+      description: |
+        Solo administradores. Actualización parcial.
+      parameters:
+      - name: role_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoleUpdate'
+      responses:
+        '200':
+          description: Rol actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 'No es administrador. `detail`: `FORBIDDEN`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: '`detail`: `ROLE_NOT_FOUND`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: '`detail`: `ROLE_ALREADY_EXISTS`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          description: Cuerpo inválido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/roles/{role_id}/users/{user_id}:
+    post:
+      tags:
+      - Administración de usuarios
+      operationId: assign_role
+      summary: Asignar un rol a un usuario
+      description: |
+        Solo administradores. Idempotente.
+      parameters:
+      - name: role_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '204':
+          description: Rol asignado
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 'No es administrador. `detail`: `FORBIDDEN`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: '`detail`: `ROLE_NOT_FOUND` o `USER_NOT_FOUND`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+    delete:
+      tags:
+      - Administración de usuarios
+      operationId: remove_role
+      summary: Quitar un rol a un usuario
+      description: |
+        Solo administradores.
+      parameters:
+      - name: role_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '204':
+          description: Rol retirado
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 'No es administrador. `detail`: `FORBIDDEN`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: '`detail`: `ROLE_NOT_FOUND` o `USER_NOT_FOUND`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/privacy/erasure-requests:
+    post:
+      tags:
+      - Protección de datos
+      operationId: register_erasure_request
+      summary: Registrar una solicitud de supresión en nombre de un titular
+      description: |
+        Solo el rol `data-protection-officer`. Sirve para solicitudes recibidas por otro canal (correo, presencial); `identity_verified` debe ser `true`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OfficerErasureRequestCreate'
+      responses:
+        '201':
+          description: Solicitud registrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErasureRequestRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 'No tiene el rol. `detail`: `FORBIDDEN`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: '`detail`: `USER_NOT_FOUND`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: '`detail`: `ERASURE_REQUEST_ALREADY_OPEN`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          description: Cuerpo inválido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+    get:
+      tags:
+      - Protección de datos
+      operationId: list_erasure_requests
+      summary: Listar solicitudes de supresión
+      description: |
+        Solo el rol `data-protection-officer`. Filtros: `status` (`pending`, `completed`, `rejected`) y `overdue` (solo pendientes con plazo vencido). Paginado.
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^(pending|completed|rejected)$
+          - type: 'null'
+      - name: overdue
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+        description: Solo pendientes con plazo vencido
+      responses:
+        '200':
+          description: Página de solicitudes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErasureRequestPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 'No tiene el rol. `detail`: `FORBIDDEN`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Parámetros inválidos.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/privacy/erasure-requests/{request_id}:
+    get:
+      tags:
+      - Protección de datos
+      operationId: get_erasure_request
+      summary: Ver una solicitud de supresión
+      description: |
+        Solo el rol `data-protection-officer`.
+      parameters:
+      - name: request_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: La solicitud
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErasureRequestRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 'No tiene el rol. `detail`: `FORBIDDEN`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: '`detail`: `ERASURE_REQUEST_NOT_FOUND`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/privacy/erasure-requests/{request_id}/extend:
+    post:
+      tags:
+      - Protección de datos
+      operationId: extend_erasure_request
+      summary: Prorrogar el plazo de una solicitud
+      description: |
+        Solo el rol `data-protection-officer`. Se puede prorrogar **una sola vez**, hasta 30 días más, con una razón de al menos 10 caracteres.
+      parameters:
+      - name: request_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExtendRequest'
+      responses:
+        '200':
+          description: Solicitud prorrogada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErasureRequestRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 'No tiene el rol. `detail`: `FORBIDDEN`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: '`detail`: `ERASURE_REQUEST_NOT_FOUND`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: '`detail`: `ERASURE_REQUEST_NOT_PENDING` o `ERASURE_EXTENSION_ALREADY_USED`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          description: Cuerpo inválido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/privacy/erasure-requests/{request_id}/reject:
+    post:
+      tags:
+      - Protección de datos
+      operationId: reject_erasure_request
+      summary: Rechazar una solicitud con fundamento legal
+      description: |
+        Solo el rol `data-protection-officer`. Exige una causal (`ground`) y su justificación.
+      parameters:
+      - name: request_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectRequest'
+      responses:
+        '200':
+          description: Solicitud rechazada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErasureRequestRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 'No tiene el rol. `detail`: `FORBIDDEN`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: '`detail`: `ERASURE_REQUEST_NOT_FOUND`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: '`detail`: `ERASURE_REQUEST_NOT_PENDING`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          description: Cuerpo inválido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/privacy/erasure-requests/{request_id}/execute:
+    post:
+      tags:
+      - Protección de datos
+      operationId: execute_erasure
+      summary: Ejecutar la supresión (IRREVERSIBLE)
+      description: |
+        Solo el rol `data-protection-officer`. **Elimina definitivamente los datos de la persona** y los
+        desvincula en el resto de la plataforma. Exige confirmar el id del titular (`confirm_user_id`), la
+        contraseña de quien ejecuta y la revisión de retención. No se puede ejecutar la propia solicitud ni
+        suprimir al último administrador.
+      parameters:
+      - name: request_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecuteErasure'
+      responses:
+        '200':
+          description: Supresión ejecutada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErasureRequestRead'
+        '400':
+          description: '`detail`: `ERASURE_CONFIRMATION_MISMATCH` (`confirm_user_id` no coincide con el
+            titular).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: '`detail`: `FORBIDDEN`, `REAUTHENTICATION_FAILED`, `CANNOT_PROCESS_OWN_REQUEST`
+            o `FOUR_EYES_REQUIRED`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: '`detail`: `ERASURE_REQUEST_NOT_FOUND`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: '`detail`: `ERASURE_REQUEST_NOT_PENDING` o `CANNOT_ERASE_LAST_ADMIN`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          description: Cuerpo inválido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '429':
+          description: Demasiados intentos de contraseña. Espere `Retry-After` segundos.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthError'
+          headers:
+            Retry-After:
+              description: Segundos que hay que esperar.
+              schema:
+                type: integer
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/admin/suppliers:
+    post:
+      tags:
+      - 'Admin: proveedores'
+      operationId: admin_create_supplier
+      summary: Registrar un proveedor
+      description: |
+        Da de alta un proveedor mayorista. Su `email` es donde se envían las solicitudes de compra.
+
+        Solo administradores.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminSupplierCreate'
+      responses:
+        '201':
+          description: Proveedor creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSupplierResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminForbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          description: Cuerpo inválido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '501':
+          $ref: '#/components/responses/AdminNotConfigured'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/UsersUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+    get:
+      tags:
+      - 'Admin: proveedores'
+      operationId: admin_list_suppliers
+      summary: Listar proveedores
+      description: |
+        Por defecto solo los activos; `include_inactive=true` incluye los desactivados.
+
+        Solo administradores.
+      parameters:
+      - name: include_inactive
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 500
+          default: 100
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      responses:
+        '200':
+          description: Proveedores
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AdminSupplierResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminForbidden'
+        '422':
+          description: Parámetros inválidos.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '501':
+          $ref: '#/components/responses/AdminNotConfigured'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/UsersUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/admin/suppliers/{supplier_id}:
+    get:
+      tags:
+      - 'Admin: proveedores'
+      operationId: admin_get_supplier
+      summary: Consultar un proveedor
+      description: |
+        Devuelve el proveedor, esté activo o no.
+
+        Solo administradores.
+      parameters:
+      - name: supplier_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: El proveedor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSupplierResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminForbidden'
+        '404':
+          description: El proveedor no existe.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          $ref: '#/components/responses/AdminNotConfigured'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/UsersUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+    patch:
+      tags:
+      - 'Admin: proveedores'
+      operationId: admin_update_supplier
+      summary: Editar un proveedor (parcial)
+      description: |
+        Solo se cambian los campos enviados; enviar un opcional como `null` lo borra. Los campos desconocidos se rechazan (`422`). `is_active` reactiva o desactiva.
+
+        Solo administradores.
+      parameters:
+      - name: supplier_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminSupplierUpdate'
+      responses:
+        '200':
+          description: Proveedor actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSupplierResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminForbidden'
+        '404':
+          description: El proveedor no existe.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          description: Cuerpo inválido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '501':
+          $ref: '#/components/responses/AdminNotConfigured'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/UsersUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+    delete:
+      tags:
+      - 'Admin: proveedores'
+      operationId: admin_deactivate_supplier
+      summary: Desactivar un proveedor
+      description: |
+        No borra: conserva el proveedor, su catálogo y el historial de solicitudes. Idempotente.
+
+        Solo administradores.
+      parameters:
+      - name: supplier_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Proveedor desactivado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSupplierResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminForbidden'
+        '404':
+          description: El proveedor no existe.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          $ref: '#/components/responses/AdminNotConfigured'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/UsersUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/admin/catalog:
+    get:
+      tags:
+      - 'Admin: catálogo'
+      operationId: admin_list_catalog
+      summary: Catálogo de todos los proveedores
+      description: |
+        Cada producto trae su proveedor y sus ofertas de lote. Por defecto solo muestra lo comprable (producto activo, proveedor activo y al menos una oferta activa); `include_inactive=true` muestra todo. Productos de distintos proveedores nunca se agrupan.
+
+        Solo administradores.
+      parameters:
+      - name: supplier_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+      - name: category
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+      - name: name
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+        description: Contiene, sin distinguir mayúsculas
+      - name: include_inactive
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 500
+          default: 100
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      responses:
+        '200':
+          description: Productos con sus ofertas
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AdminProductResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminForbidden'
+        '422':
+          description: Parámetros inválidos.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '501':
+          $ref: '#/components/responses/AdminNotConfigured'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/UsersUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/admin/catalog/{product_id}:
+    get:
+      tags:
+      - 'Admin: catálogo'
+      operationId: admin_get_catalog_product
+      summary: Consultar un producto con sus ofertas
+      description: |
+        Solo administradores.
+      parameters:
+      - name: product_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: include_inactive
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+      responses:
+        '200':
+          description: El producto
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminProductResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminForbidden'
+        '404':
+          description: El producto no existe.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          $ref: '#/components/responses/AdminNotConfigured'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/UsersUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/admin/suppliers/{supplier_id}/products:
+    post:
+      tags:
+      - 'Admin: catálogo'
+      operationId: admin_create_product
+      summary: Registrar un producto de un proveedor
+      description: |
+        El `id` del producto es el que luego usan los pedidos (`items[].product_id`).
+
+        Solo administradores.
+      parameters:
+      - name: supplier_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminProductCreate'
+      responses:
+        '201':
+          description: Producto creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminProductResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminForbidden'
+        '404':
+          description: El proveedor no existe.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          description: Cuerpo inválido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '501':
+          $ref: '#/components/responses/AdminNotConfigured'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/UsersUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/admin/products/{product_id}:
+    patch:
+      tags:
+      - 'Admin: catálogo'
+      operationId: admin_update_product
+      summary: Editar un producto (parcial)
+      description: |
+        Solo administradores.
+      parameters:
+      - name: product_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminProductUpdate'
+      responses:
+        '200':
+          description: Producto actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminProductResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminForbidden'
+        '404':
+          description: El producto no existe.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          description: Cuerpo inválido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '501':
+          $ref: '#/components/responses/AdminNotConfigured'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/UsersUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+    delete:
+      tags:
+      - 'Admin: catálogo'
+      operationId: admin_deactivate_product
+      summary: Desactivar un producto
+      description: |
+        No borra registros ni altera solicitudes anteriores. Idempotente.
+
+        Solo administradores.
+      parameters:
+      - name: product_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Producto desactivado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminProductResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminForbidden'
+        '404':
+          description: El producto no existe.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          $ref: '#/components/responses/AdminNotConfigured'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/UsersUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/admin/products/{product_id}/offers:
+    post:
+      tags:
+      - 'Admin: catálogo'
+      operationId: admin_create_offer
+      summary: Crear una oferta de lote para un producto
+      description: |
+        Un producto puede tener varias ofertas, cada una con su cantidad y precio. `quantity` son las unidades del lote, `unit_content` el contenido de cada unidad y `total_price` el precio de todo el lote.
+
+        Solo administradores.
+      parameters:
+      - name: product_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminOfferCreate'
+      responses:
+        '201':
+          description: Oferta creada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminLotOfferResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminForbidden'
+        '404':
+          description: El producto no existe.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          description: Cuerpo inválido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '501':
+          $ref: '#/components/responses/AdminNotConfigured'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/UsersUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/admin/offers/{offer_id}:
+    patch:
+      tags:
+      - 'Admin: catálogo'
+      operationId: admin_update_offer
+      summary: Editar una oferta (parcial)
+      description: |
+        Las solicitudes ya creadas conservan el precio y la presentación originales.
+
+        Solo administradores.
+      parameters:
+      - name: offer_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminOfferUpdate'
+      responses:
+        '200':
+          description: Oferta actualizada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminLotOfferResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminForbidden'
+        '404':
+          description: La oferta no existe.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          description: Cuerpo inválido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '501':
+          $ref: '#/components/responses/AdminNotConfigured'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/UsersUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+    delete:
+      tags:
+      - 'Admin: catálogo'
+      operationId: admin_deactivate_offer
+      summary: Desactivar una oferta
+      description: |
+        No borra registros. Idempotente.
+
+        Solo administradores.
+      parameters:
+      - name: offer_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Oferta desactivada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminLotOfferResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminForbidden'
+        '404':
+          description: La oferta no existe.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          $ref: '#/components/responses/AdminNotConfigured'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/UsersUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/admin/purchase-requests:
+    post:
+      tags:
+      - 'Admin: solicitudes de compra'
+      operationId: admin_create_purchase_request
+      summary: Crear una solicitud de compra a un proveedor
+      description: |
+        Una solicitud se dirige a UN proveedor; para comprar a varios se crean solicitudes independientes. El cliente solo indica oferta y número de lotes: los precios y el total los calcula el backend con lo almacenado, y se guardan como snapshot. Nace en estado `DRAFT`.
+
+        Solo administradores.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminPurchaseRequestCreate'
+      responses:
+        '201':
+          description: Solicitud creada (estado `DRAFT`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPurchaseRequestResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminForbidden'
+        '404':
+          description: La oferta o el proveedor no existe.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Conflicto con el estado actual.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          description: Cuerpo inválido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '501':
+          $ref: '#/components/responses/AdminNotConfigured'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/UsersUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+    get:
+      tags:
+      - 'Admin: solicitudes de compra'
+      operationId: admin_list_purchase_requests
+      summary: Listar solicitudes de compra
+      description: |
+        Filtros opcionales: `supplier_id`, `status` y `source_order_id` (el pedido de origen). Paginado.
+
+        Solo administradores.
+      parameters:
+      - name: supplier_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - $ref: '#/components/schemas/AdminPurchaseRequestStatus'
+          - type: 'null'
+      - name: source_order_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 500
+          default: 100
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      responses:
+        '200':
+          description: Solicitudes
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AdminPurchaseRequestResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminForbidden'
+        '422':
+          description: Parámetros inválidos.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '501':
+          $ref: '#/components/responses/AdminNotConfigured'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/UsersUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/admin/purchase-requests/{request_id}:
+    get:
+      tags:
+      - 'Admin: solicitudes de compra'
+      operationId: admin_get_purchase_request
+      summary: Consultar una solicitud y sus detalles
+      description: |
+        Solo administradores.
+      parameters:
+      - name: request_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: La solicitud
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPurchaseRequestResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminForbidden'
+        '404':
+          description: La solicitud no existe.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          $ref: '#/components/responses/AdminNotConfigured'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/UsersUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/admin/purchase-requests/{request_id}/status:
+    patch:
+      tags:
+      - 'Admin: solicitudes de compra'
+      operationId: admin_update_purchase_status
+      summary: Actualizar el estado de una solicitud
+      description: |
+        Valida las transiciones. `SENT` y `FAILED` NO se pueden fijar a mano: los establece la operación de envío. `CONFIRMED`/`REJECTED` registran la respuesta del proveedor (no hay confirmaciones automáticas).
+
+        Solo administradores.
+      parameters:
+      - name: request_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminPurchaseStatusUpdate'
+      responses:
+        '200':
+          description: Estado actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPurchaseRequestResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminForbidden'
+        '404':
+          description: La solicitud no existe.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Transición no permitida.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          description: Cuerpo inválido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '501':
+          $ref: '#/components/responses/AdminNotConfigured'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/UsersUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/admin/purchase-requests/{request_id}/send:
+    post:
+      tags:
+      - 'Admin: solicitudes de compra'
+      operationId: admin_send_purchase_request
+      summary: Enviar la solicitud al proveedor por correo
+      description: |
+        Envía el correo solo al invocar esta operación. Es seguro ante reintentos: si ya está `SENT` no se vuelve a enviar. Si el envío falla responde 502 y deja la solicitud en `FAILED` (reintentable). `SENT` no significa que el proveedor haya aceptado la compra.
+
+        Solo administradores.
+      parameters:
+      - name: request_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Solicitud enviada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPurchaseRequestResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/AdminForbidden'
+        '404':
+          description: La solicitud no existe.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: La solicitud no se puede enviar en su estado actual.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          $ref: '#/components/responses/AdminNotConfigured'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/UsersUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /health:
+    get:
+      tags:
+      - Salud
+      operationId: health
+      security: []
+      summary: ¿Está vivo el gateway?
+      description: |
+        Responde `200` siempre que el gateway esté funcionando. No consulta a los demás componentes.
+      responses:
+        '200':
+          description: Funcionando
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+  /health/ready:
+    get:
+      tags:
+      - Salud
+      operationId: readiness
+      security: []
+      summary: ¿Está lista toda la plataforma?
+      description: |
+        Consulta a cada componente interno con un máximo de 2 s. `200` si todos responden; `503` si alguno falla (`status: degraded`), con el detalle en `services`.
+      responses:
+        '200':
+          description: Todo responde
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Readiness'
+              example:
+                status: ok
+                services:
+                  users: ok
+                  community: ok
+                  suppliers: ok
+                  payments: ok
+        '503':
+          description: Algún componente no responde
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Readiness'
+              example:
+                status: degraded
+                services:
+                  users: ok
+                  community: unreachable
+                  suppliers: ok
+                  payments: ok
+  /api/v1/me/overview:
+    get:
+      tags:
+      - Composición
+      operationId: get_my_overview
+      summary: Mi perfil y mis comunidades en una sola llamada
+      description: |
+        Equivale a `GET /users/me` + `GET /users/{mi id}/communities`, hechas en paralelo. Si no se pueden obtener las comunidades, igualmente devuelve el perfil con `communities: null` y `degraded: ["community"]`; si no se puede obtener el perfil, `503`.
+      responses:
+        '200':
+          description: Perfil y comunidades (posiblemente degradado)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Overview'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '503':
+          $ref: '#/components/responses/UsersUnavailable'
+        '504':
+          $ref: '#/components/responses/UpstreamTimeout'
+  /api/v1/payments/return:
+    get:
+      tags:
+      - Pagos
+      operationId: payment_return_get
+      security: []
+      summary: Retorno de Webpay (GET) — lo llama Transbank, no el frontend
+      description: |
+        **No es un endpoint para el frontend**: es la dirección adonde Transbank devuelve el navegador de la
+        persona al terminar (o abandonar) el pago, y por eso **no lleva token**. Confirma el cobro, deja
+        registrado el resultado en la participación y redirige (`303`) al frontend. Es idempotente: volver a
+        pasar por aquí no cobra de nuevo.
+
+        Transbank llega con `token_ws` (pagó o fue rechazada), con `TBK_TOKEN` (anuló el pago) o solo con
+        `TBK_ORDEN_COMPRA` (se agotó el tiempo). El frontend solo debe leer los parámetros `pago` y `pedido` de
+        la dirección a la que lo redirigen.
+      responses:
+        '303':
+          description: 'Redirección al frontend. `Location`: `<FRONTEND_URL>/?pago=<resultado>&pedido=<id
+            del pedido>` con `resultado` ∈ `aprobado` · `rechazado` · `cancelado` · `expirado` · `error`
+            (`pedido` falta si no se pudo identificar el pago).'
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri
+    post:
+      tags:
+      - Pagos
+      operationId: payment_return_post
+      security: []
+      summary: Retorno de Webpay (POST) — lo llama Transbank, no el frontend
+      description: |
+        **No es un endpoint para el frontend**: es la dirección adonde Transbank devuelve el navegador de la
+        persona al terminar (o abandonar) el pago, y por eso **no lleva token**. Confirma el cobro, deja
+        registrado el resultado en la participación y redirige (`303`) al frontend. Es idempotente: volver a
+        pasar por aquí no cobra de nuevo.
+
+        Transbank llega con `token_ws` (pagó o fue rechazada), con `TBK_TOKEN` (anuló el pago) o solo con
+        `TBK_ORDEN_COMPRA` (se agotó el tiempo). El frontend solo debe leer los parámetros `pago` y `pedido` de
+        la dirección a la que lo redirigen.
+      requestBody:
+        required: false
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                token_ws:
+                  type: string
+                TBK_TOKEN:
+                  type: string
+                TBK_ORDEN_COMPRA:
+                  type: string
+                TBK_ID_SESION:
+                  type: string
+      responses:
+        '303':
+          description: 'Redirección al frontend. `Location`: `<FRONTEND_URL>/?pago=<resultado>&pedido=<id
+            del pedido>` con `resultado` ∈ `aprobado` · `rechazado` · `cancelado` · `expirado` · `error`
+            (`pedido` falta si no se pudo identificar el pago).'
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 'JWT que entrega `POST /api/v1/auth/login`. Cabecera `Authorization: Bearer <token>`.'
+  parameters:
+    CommunityId:
+      name: community_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    OrderId:
+      name: order_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    UserId:
+      name: user_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    RequestId:
+      name: request_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ProductId:
+      name: product_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  responses:
+    Unauthorized:
+      description: 'No hay token válido. `detail`: `MISSING_TOKEN` (falta la cabecera `Authorization:
+        Bearer`) o `INVALID_TOKEN` (firma, vencimiento, emisor o destinatario inválidos; también si la
+        cuenta fue desactivada). Incluye `WWW-Authenticate: Bearer`. Vuelva a iniciar sesión.'
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+            example: Bearer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            detail: INVALID_TOKEN
+    Forbidden:
+      description: Quien llama no tiene permiso para esta operación (no es miembro, no es el creador o
+        administrador) o intenta actuar en nombre de otra persona.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: El recurso, la persona o la comunidad no existe o está inactivo.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: La operación choca con el estado actual del recurso (pedido cerrado, participación
+        duplicada, meta superada, transición inválida…).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unprocessable:
+      description: Datos inválidos. `HTTPValidationError` si el cuerpo o los parámetros no cumplen el
+        esquema; `ErrorResponse` si cumplen el esquema pero incumplen una regla de negocio.
+      content:
+        application/json:
+          schema:
+            oneOf:
+            - $ref: '#/components/schemas/HTTPValidationError'
+            - $ref: '#/components/schemas/ErrorResponse'
+    ServiceUnavailable:
+      description: 'Un componente del que depende la operación no está disponible (tiempo agotado, red
+        o error 5xx). **No** significa que el recurso o la persona no exista. Transitorio: reintente.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotImplementedYet:
+      description: La integración que necesita esta operación no está configurada en este despliegue (por
+        ejemplo, el catálogo de proveedores). Temporal.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    PaymentProviderError:
+      description: Webpay (Transbank) no respondió o rechazó la solicitud. Reintente.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    AdminForbidden:
+      description: 'La persona autenticada no es administrador activo (`detail`: `ADMIN_REQUIRED`).'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            detail: ADMIN_REQUIRED
+    AdminNotConfigured:
+      description: 'La administración de proveedores no está configurada en este despliegue (`detail`:
+        `ADMIN_NOT_CONFIGURED`).'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            detail: ADMIN_NOT_CONFIGURED
+    UsersUnavailable:
+      description: 'No se pudo verificar que la persona sea administrador (`detail`: `USERS_UNAVAILABLE`).
+        No equivale a «no es administrador». Reintente.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            detail: USERS_UNAVAILABLE
+    PayloadTooLarge:
+      description: 'El cuerpo supera el máximo permitido (1 MiB). `detail`: `PAYLOAD_TOO_LARGE`.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UpstreamUnavailable:
+      description: 'Un componente interno no es alcanzable (`detail`: `UPSTREAM_UNAVAILABLE`). Reintente;
+        la operación pudo no haberse ejecutado.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UpstreamTimeout:
+      description: 'Un componente interno tardó más de 10 s (`detail`: `UPSTREAM_TIMEOUT`). En una escritura,
+        **la operación pudo haberse ejecutado**: consulte el estado antes de reintentar.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    AdminLotOfferResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        product_id:
+          type: string
+          format: uuid
+        quantity:
+          type: integer
+        unit_of_measure:
+          type: string
+        unit_content:
+          anyOf:
+          - type: string
+          - type: 'null'
+        content_unit:
+          anyOf:
+          - type: string
+          - type: 'null'
+        total_price:
+          type: string
+        currency:
+          type: string
+        is_active:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - product_id
+      - quantity
+      - unit_of_measure
+      - unit_content
+      - content_unit
+      - total_price
+      - currency
+      - is_active
+      - created_at
+      - updated_at
+    AdminOfferCreate:
+      type: object
+      properties:
+        quantity:
+          type: integer
+          exclusiveMinimum: 0
+          maximum: 1000000
+          description: Unidades que contiene el lote
+        unit_of_measure:
+          type: string
+          minLength: 1
+          maxLength: 50
+          description: bolsa, botella, caja...
+        unit_content:
+          anyOf:
+          - anyOf:
+            - type: number
+              exclusiveMinimum: 0
+            - type: string
+              pattern: ^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$
+          - type: 'null'
+          description: Contenido de cada unidad
+        content_unit:
+          anyOf:
+          - type: string
+            maxLength: 20
+          - type: 'null'
+          description: kg, g, L, ml...
+        total_price:
+          anyOf:
+          - type: number
+            minimum: 0
+          - type: string
+            pattern: ^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$
+          description: Precio de TODO el lote
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+          default: CLP
+      required:
+      - quantity
+      - unit_of_measure
+      - total_price
+      additionalProperties: false
+    AdminOfferUpdate:
+      type: object
+      properties:
+        quantity:
+          anyOf:
+          - type: integer
+            exclusiveMinimum: 0
+            maximum: 1000000
+          - type: 'null'
+        unit_of_measure:
+          anyOf:
+          - type: string
+            maxLength: 50
+          - type: 'null'
+        unit_content:
+          anyOf:
+          - anyOf:
+            - type: number
+              exclusiveMinimum: 0
+            - type: string
+              pattern: ^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$
+          - type: 'null'
+        content_unit:
+          anyOf:
+          - type: string
+            maxLength: 20
+          - type: 'null'
+        total_price:
+          anyOf:
+          - anyOf:
+            - type: number
+              minimum: 0
+            - type: string
+              pattern: ^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$
+          - type: 'null'
+        currency:
+          anyOf:
+          - type: string
+            minLength: 3
+            maxLength: 3
+          - type: 'null'
+        is_active:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+      additionalProperties: false
+    AdminProductCreate:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        description:
+          anyOf:
+          - type: string
+            maxLength: 2000
+          - type: 'null'
+        category:
+          anyOf:
+          - type: string
+            maxLength: 100
+          - type: 'null'
+        brand:
+          anyOf:
+          - type: string
+            maxLength: 100
+          - type: 'null'
+      required:
+      - name
+      additionalProperties: false
+    AdminProductResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        supplier:
+          $ref: '#/components/schemas/AdminSupplierRef'
+        name:
+          type: string
+        description:
+          anyOf:
+          - type: string
+          - type: 'null'
+        category:
+          anyOf:
+          - type: string
+          - type: 'null'
+        brand:
+          anyOf:
+          - type: string
+          - type: 'null'
+        is_active:
+          type: boolean
+        offers:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminLotOfferResponse'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - supplier
+      - name
+      - description
+      - category
+      - brand
+      - is_active
+      - offers
+      - created_at
+      - updated_at
+    AdminProductUpdate:
+      type: object
+      properties:
+        name:
+          anyOf:
+          - type: string
+            maxLength: 150
+          - type: 'null'
+        description:
+          anyOf:
+          - type: string
+            maxLength: 2000
+          - type: 'null'
+        category:
+          anyOf:
+          - type: string
+            maxLength: 100
+          - type: 'null'
+        brand:
+          anyOf:
+          - type: string
+            maxLength: 100
+          - type: 'null'
+        is_active:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+      additionalProperties: false
+      description: Actualización parcial. El proveedor de un producto no se puede cambiar.
+    AdminPurchaseItemCreate:
+      type: object
+      properties:
+        lot_offer_id:
+          type: string
+          format: uuid
+        number_of_lots:
+          type: integer
+          exclusiveMinimum: 0
+          maximum: 100000
+      required:
+      - lot_offer_id
+      - number_of_lots
+      additionalProperties: false
+      description: 'Qué oferta y cuántos lotes. NO acepta precio: se lee de la oferta almacenada.'
+    AdminPurchaseRequestCreate:
+      type: object
+      properties:
+        supplier_id:
+          type: string
+          format: uuid
+        source_order_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+        delivery_address:
+          type: string
+          minLength: 1
+          maxLength: 300
+        contact_email:
+          type: string
+          minLength: 3
+          maxLength: 254
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminPurchaseItemCreate'
+          minItems: 1
+          maxItems: 100
+      required:
+      - supplier_id
+      - delivery_address
+      - contact_email
+      - items
+      additionalProperties: false
+      description: Una solicitud va a UN proveedor. El total lo calcula el sistema (no se acepta).
+    AdminPurchaseRequestItemResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        lot_offer_id:
+          type: string
+          format: uuid
+        product_name:
+          type: string
+        lot_quantity:
+          type: integer
+        unit_of_measure:
+          type: string
+        unit_content:
+          anyOf:
+          - type: string
+          - type: 'null'
+        content_unit:
+          anyOf:
+          - type: string
+          - type: 'null'
+        number_of_lots:
+          type: integer
+        unit_price:
+          type: string
+        subtotal:
+          type: string
+      required:
+      - id
+      - lot_offer_id
+      - product_name
+      - lot_quantity
+      - unit_of_measure
+      - unit_content
+      - content_unit
+      - number_of_lots
+      - unit_price
+      - subtotal
+    AdminPurchaseRequestResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        supplier_id:
+          type: string
+          format: uuid
+        source_order_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+        delivery_address:
+          type: string
+        contact_email:
+          type: string
+        status:
+          $ref: '#/components/schemas/AdminPurchaseRequestStatus'
+        total_price:
+          type: string
+        currency:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminPurchaseRequestItemResponse'
+        sent_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        last_error:
+          anyOf:
+          - type: string
+          - type: 'null'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - supplier_id
+      - source_order_id
+      - delivery_address
+      - contact_email
+      - status
+      - total_price
+      - currency
+      - items
+      - sent_at
+      - last_error
+      - created_at
+      - updated_at
+    AdminPurchaseRequestStatus:
+      type: string
+      enum:
+      - DRAFT
+      - PENDING_SEND
+      - SENT
+      - CONFIRMED
+      - REJECTED
+      - CANCELLED
+      - FAILED
+    AdminPurchaseStatusUpdate:
+      type: object
+      properties:
+        status:
+          $ref: '#/components/schemas/AdminPurchaseRequestStatus'
+      required:
+      - status
+      additionalProperties: false
+    AdminSupplierCreate:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        email:
+          type: string
+          minLength: 3
+          maxLength: 254
+        rut:
+          anyOf:
+          - type: string
+            maxLength: 20
+          - type: 'null'
+        phone:
+          anyOf:
+          - type: string
+            maxLength: 30
+          - type: 'null'
+        address:
+          anyOf:
+          - type: string
+            maxLength: 300
+          - type: 'null'
+      required:
+      - name
+      - email
+      additionalProperties: false
+    AdminSupplierRef:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        is_active:
+          type: boolean
+      required:
+      - id
+      - name
+      - is_active
+      description: Identifica al proveedor de cada producto del catálogo unificado.
+    AdminSupplierResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        rut:
+          anyOf:
+          - type: string
+          - type: 'null'
+        email:
+          type: string
+        phone:
+          anyOf:
+          - type: string
+          - type: 'null'
+        address:
+          anyOf:
+          - type: string
+          - type: 'null'
+        is_active:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - name
+      - rut
+      - email
+      - phone
+      - address
+      - is_active
+      - created_at
+      - updated_at
+    AdminSupplierUpdate:
+      type: object
+      properties:
+        name:
+          anyOf:
+          - type: string
+            maxLength: 150
+          - type: 'null'
+        email:
+          anyOf:
+          - type: string
+            maxLength: 254
+          - type: 'null'
+        rut:
+          anyOf:
+          - type: string
+            maxLength: 20
+          - type: 'null'
+        phone:
+          anyOf:
+          - type: string
+            maxLength: 30
+          - type: 'null'
+        address:
+          anyOf:
+          - type: string
+            maxLength: 300
+          - type: 'null'
+        is_active:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+      additionalProperties: false
+      description: 'Actualización parcial: solo se aplican los campos enviados. Enviar un opcional como
+        `null` lo borra.'
+    AdminUserUpdate:
+      type: object
+      properties:
+        email:
+          anyOf:
+          - type: string
+            format: email
+          - type: 'null'
+        password:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 128
+          - type: 'null'
+        first_name:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 100
+          - type: 'null'
+        last_name:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 100
+          - type: 'null'
+        phone:
+          anyOf:
+          - type: string
+            maxLength: 30
+          - type: 'null'
+        rut:
+          anyOf:
+          - type: string
+            maxLength: 16
+          - type: 'null'
+        is_active:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+        is_verified:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+        is_superuser:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+      additionalProperties: false
+      description: Actualización parcial por un administrador.
+    AmountInput:
+      description: |
+        Cantidad positiva con hasta 9 dígitos enteros y 3 decimales. Se acepta
+        como número o como texto decimal ("2.5"). Debe ser mayor que 0.
+      anyOf:
+      - type: number
+        exclusiveMinimum: 0
+      - type: string
+        pattern: ^\d{1,9}(\.\d{1,3})?$
+    AmountOutput:
+      description: Cantidad como texto con 3 decimales, p. ej. "10.000".
+      type: string
+      pattern: ^\d{1,9}\.\d{3}$
+    AuthError:
+      type: object
+      properties:
+        detail:
+          anyOf:
+          - type: string
+          - type: object
+            additionalProperties:
+              type: string
+      required:
+      - detail
+    BearerResponse:
+      type: object
+      properties:
+        access_token:
+          type: string
+        token_type:
+          type: string
+      required:
+      - access_token
+      - token_type
+    CatalogOfferResponse:
+      type: object
+      description: |
+        Un lote: `quantity` unidades de `unit_content` `content_unit` por
+        `total_price` (el precio de TODO el lote).
+      required:
+      - id
+      - quantity
+      - unit_of_measure
+      - unit_content
+      - content_unit
+      - total_price
+      - currency
+      properties:
+        id:
+          type: string
+          format: uuid
+        quantity:
+          type: integer
+        unit_of_measure:
+          type: string
+        unit_content:
+          oneOf:
+          - $ref: '#/components/schemas/AmountOutput'
+          - type: 'null'
+        content_unit:
+          type:
+          - string
+          - 'null'
+        total_price:
+          $ref: '#/components/schemas/PriceOutput'
+        currency:
+          type: string
+    CatalogProductResponse:
+      type: object
+      required:
+      - id
+      - supplier
+      - name
+      - description
+      - category
+      - brand
+      - offers
+      properties:
+        id:
+          type: string
+          format: uuid
+        supplier:
+          $ref: '#/components/schemas/CatalogSupplierResponse'
+        name:
+          type: string
+        description:
+          type:
+          - string
+          - 'null'
+        category:
+          type:
+          - string
+          - 'null'
+        brand:
+          type:
+          - string
+          - 'null'
+        offers:
+          type: array
+          items:
+            $ref: '#/components/schemas/CatalogOfferResponse'
+    CatalogSupplierResponse:
+      type: object
+      required:
+      - id
+      - name
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+    CommunityCreate:
+      type: object
+      required:
+      - name
+      - location
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description:
+          type:
+          - string
+          - 'null'
+          maxLength: 2000
+        location:
+          type: string
+          minLength: 1
+          maxLength: 150
+        created_by:
+          type: string
+          format: uuid
+          deprecated: true
+          description: Deprecado. La identidad sale del token; si se envía debe coincidir (403).
+    CommunityResponse:
+      type: object
+      required:
+      - id
+      - name
+      - description
+      - location
+      - is_active
+      - created_at
+      - created_by
+      - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type:
+          - string
+          - 'null'
+        location:
+          type: string
+          description: Dirección de la comunidad.
+        is_active:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+          description: UTC. Se emite SIN designador de zona horaria (limitación actual).
+        created_by:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: Usuario creador. Nulo en las comunidades sembradas (sin creador).
+        updated_at:
+          type: string
+          format: date-time
+    CommunityRole:
+      type: string
+      enum:
+      - ADMIN
+      - MEMBER
+    ErasureRequestPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ErasureRequestRead'
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+      required:
+      - items
+      - total
+      - limit
+      - offset
+    ErasureRequestPublic:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        due_at:
+          type: string
+          format: date-time
+        extended:
+          type: boolean
+        resolved_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        rejection_ground:
+          anyOf:
+          - type: string
+          - type: 'null'
+        resolution_note:
+          anyOf:
+          - type: string
+          - type: 'null'
+      required:
+      - id
+      - status
+      - created_at
+      - due_at
+      - extended
+      - resolved_at
+      - rejection_ground
+      - resolution_note
+      description: Vista de la propia persona titular.
+    ErasureRequestRead:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        subject_user_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+        channel:
+          type: string
+        requested_by_user_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+        identity_verified:
+          type: boolean
+        request_note:
+          anyOf:
+          - type: string
+          - type: 'null'
+        created_at:
+          type: string
+          format: date-time
+        due_at:
+          type: string
+          format: date-time
+        extended:
+          type: boolean
+        extension_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+        resolved_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        resolved_by_user_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+        rejection_ground:
+          anyOf:
+          - type: string
+          - type: 'null'
+        resolution_note:
+          anyOf:
+          - type: string
+          - type: 'null'
+        overdue:
+          type: boolean
+      required:
+      - id
+      - subject_user_id
+      - status
+      - channel
+      - requested_by_user_id
+      - identity_verified
+      - request_note
+      - created_at
+      - due_at
+      - extended
+      - extension_reason
+      - resolved_at
+      - resolved_by_user_id
+      - rejection_ground
+      - resolution_note
+      - overdue
+    ErrorResponse:
+      type: object
+      required:
+      - detail
+      properties:
+        detail:
+          type: string
+          description: Mensaje informativo. Los clientes no deben depender de su texto.
+    ExecuteErasure:
+      type: object
+      properties:
+        confirm_user_id:
+          type: string
+          format: uuid
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+        retention_review:
+          type: string
+          minLength: 10
+          maxLength: 1000
+          description: Revisión de excepciones de retención (obligación legal, reclamaciones, etc.). No
+            incluya datos personales.
+      required:
+      - confirm_user_id
+      - password
+      - retention_review
+      additionalProperties: false
+    ExtendRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 500
+        additional_days:
+          type: integer
+          minimum: 1
+          maximum: 30
+          default: 30
+      required:
+      - reason
+      additionalProperties: false
+    ForgotPasswordRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+      required:
+      - email
+    HTTPValidationError:
+      type: object
+      properties:
+        detail:
+          type: array
+          items:
+            $ref: '#/components/schemas/ValidationError'
+    Health:
+      type: object
+      required:
+      - status
+      properties:
+        status:
+          type: string
+          enum:
+          - ok
+    LoginForm:
+      type: object
+      properties:
+        grant_type:
+          anyOf:
+          - type: string
+            pattern: ^password$
+          - type: 'null'
+        username:
+          type: string
+        password:
+          type: string
+          format: password
+        scope:
+          type: string
+          default: ''
+        client_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+        client_secret:
+          anyOf:
+          - type: string
+            format: password
+          - type: 'null'
+      required:
+      - username
+      - password
+    MemberCreate:
+      type: object
+      required:
+      - user_id
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        acting_user_id:
+          type: string
+          format: uuid
+          deprecated: true
+          description: Deprecado. Quien invita sale del token (debe ser ADMIN activo de la comunidad).
+        role:
+          $ref: '#/components/schemas/CommunityRole'
+          default: MEMBER
+    MemberResponse:
+      type: object
+      required:
+      - id
+      - user_id
+      - community_id
+      - role
+      - status
+      - joined_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        community_id:
+          type: string
+          format: uuid
+        role:
+          $ref: '#/components/schemas/CommunityRole'
+        status:
+          $ref: '#/components/schemas/MembershipStatus'
+        joined_at:
+          type: string
+          format: date-time
+    MembershipStatus:
+      type: string
+      enum:
+      - ACTIVE
+      - PENDING
+      - REMOVED
+    OfficerErasureRequestCreate:
+      type: object
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        identity_verified:
+          type: boolean
+          const: true
+        note:
+          anyOf:
+          - type: string
+            maxLength: 500
+          - type: 'null'
+          description: Sin datos personales innecesarios
+      required:
+      - user_id
+      - identity_verified
+      additionalProperties: false
+    OrderCreate:
+      type: object
+      required:
+      - community_id
+      - title
+      properties:
+        community_id:
+          type: string
+          format: uuid
+        created_by:
+          type: string
+          format: uuid
+          deprecated: true
+          description: Deprecado. El creador sale del token; si se envía debe coincidir (403).
+        title:
+          type: string
+          minLength: 1
+          maxLength: 150
+          description: Se recortan los espacios en los extremos antes de validar.
+        description:
+          type:
+          - string
+          - 'null'
+          maxLength: 2000
+        goal_amount:
+          allOf:
+          - $ref: '#/components/schemas/AmountInput'
+          description: Campo legado para pedidos de un solo producto.
+        unit:
+          $ref: '#/components/schemas/UnitOfMeasure'
+        items:
+          type: array
+          maxItems: 50
+          description: Productos del pedido (hasta 50 líneas). Cada `product_id` es el id de un producto
+            del catálogo.
+          items:
+            $ref: '#/components/schemas/OrderItemCreate'
+        closing_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+          description: |
+            Fecha límite de participación. DEBE incluir zona horaria (p. ej.
+            `2026-12-01T18:00:00-03:00`) y ser futura.
+    OrderItemCreate:
+      type: object
+      required:
+      - product_id
+      - goal_amount
+      - unit
+      properties:
+        product_id:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: 'Id (UUID) de un producto del catálogo (`GET /catalog`). Se verifica al crear el
+            pedido: si no es un UUID, 422; si no existe o no está disponible, 404.'
+        goal_amount:
+          $ref: '#/components/schemas/AmountInput'
+        unit:
+          $ref: '#/components/schemas/UnitOfMeasure'
+    OrderItemResponse:
+      type: object
+      required:
+      - product_id
+      - goal_amount
+      - unit
+      properties:
+        product_id:
+          type: string
+          description: |
+            Id (UUID) de un producto del catálogo.
+        goal_amount:
+          $ref: '#/components/schemas/AmountOutput'
+        unit:
+          $ref: '#/components/schemas/UnitOfMeasure'
+        supplier_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: Snapshot al crear el pedido. Nulo en pedidos anteriores a la integración.
+        product_name:
+          type:
+          - string
+          - 'null'
+          description: Snapshot al crear el pedido. Nulo en pedidos anteriores a la integración.
+        lot_offer_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: Oferta (lote) del proveedor con la que se calculó el precio. Nulo si no hay oferta
+            cobrable en CLP.
+        unit_price:
+          type:
+          - integer
+          - 'null'
+          description: |
+            Precio por unidad del pedido en pesos chilenos enteros, con el envío estimado
+            incluido (precio del lote + envío) ÷ contenido del lote, redondeado hacia arriba.
+            Nulo si el producto no tiene una oferta cobrable en CLP: ese pedido no se puede pagar.
+    OrderResponse:
+      type: object
+      required:
+      - id
+      - community_id
+      - created_by
+      - title
+      - description
+      - goal_amount
+      - unit
+      - status
+      - closing_at
+      - created_at
+      - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        community_id:
+          type: string
+          format: uuid
+        created_by:
+          type: string
+          format: uuid
+        title:
+          type: string
+        description:
+          type:
+          - string
+          - 'null'
+        goal_amount:
+          $ref: '#/components/schemas/AmountOutput'
+        unit:
+          $ref: '#/components/schemas/UnitOfMeasure'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderItemResponse'
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        closing_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    OrderStatus:
+      type: string
+      enum:
+      - OPEN
+      - CLOSED
+      - COMPLETED
+      - CANCELLED
+    OrderStatusUpdate:
+      type: object
+      required:
+      - status
+      properties:
+        user_id:
+          type: string
+          format: uuid
+          deprecated: true
+          description: Deprecado. El usuario que solicita el cambio (creador o ADMIN) sale del token.
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+    Overview:
+      type: object
+      required:
+      - user
+      - communities
+      - degraded
+      description: Perfil y comunidades de la persona autenticada.
+      properties:
+        user:
+          $ref: '#/components/schemas/UserRead'
+        communities:
+          oneOf:
+          - type: array
+            items:
+              $ref: '#/components/schemas/CommunityResponse'
+          - type: 'null'
+          description: Comunidades activas de las que es miembro. `null` si no se pudieron obtener (ver
+            `degraded`).
+        degraded:
+          type: array
+          items:
+            type: string
+            enum:
+            - community
+          description: Partes que no se pudieron obtener. Vacío si todo respondió.
+    ParticipantCreate:
+      type: object
+      required: []
+      properties:
+        user_id:
+          type: string
+          format: uuid
+          deprecated: true
+          description: Deprecado. Participa el usuario del token; si se envía debe coincidir (403).
+        quantity:
+          allOf:
+          - $ref: '#/components/schemas/AmountInput'
+          description: Cantidad agregada para pedidos legados de un solo producto.
+        items:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/ParticipantItemCreate'
+    ParticipantItemCreate:
+      type: object
+      required:
+      - product_id
+      - quantity
+      properties:
+        product_id:
+          type: string
+          minLength: 1
+          maxLength: 100
+        quantity:
+          $ref: '#/components/schemas/AmountInput'
+    ParticipantItemResponse:
+      type: object
+      required:
+      - product_id
+      - quantity
+      properties:
+        product_id:
+          type: string
+        quantity:
+          $ref: '#/components/schemas/AmountOutput'
+    ParticipantPaymentStatus:
+      type: string
+      enum:
+      - PENDING
+      - AUTHORIZED
+      - CAPTURED
+      - RELEASED
+      - EXPIRED
+      - FAILED
+    ParticipantResponse:
+      type: object
+      required:
+      - id
+      - order_id
+      - user_id
+      - quantity
+      - status
+      - joined_at
+      - payment_status
+      properties:
+        id:
+          type: string
+          format: uuid
+        order_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        quantity:
+          $ref: '#/components/schemas/AmountOutput'
+        item_quantities:
+          type: array
+          items:
+            $ref: '#/components/schemas/ParticipantItemResponse'
+        status:
+          $ref: '#/components/schemas/ParticipantStatus'
+        joined_at:
+          type: string
+          format: date-time
+        payment_status:
+          $ref: '#/components/schemas/ParticipantPaymentStatus'
+        amount_due:
+          type:
+          - integer
+          - 'null'
+          description: Pesos enteros que debe pagar. Nulo si el pedido no tiene precio.
+        amount_paid:
+          type: integer
+          description: Pesos enteros ya pagados (suma de sus pagos aprobados).
+        reserved_until:
+          type:
+          - string
+          - 'null'
+          format: date-time
+          description: Hasta cuándo se le reservan las unidades mientras paga. Nulo = sin vencimiento.
+    ParticipantStatus:
+      type: string
+      enum:
+      - ACTIVE
+      - WITHDRAWN
+    PaymentCreate:
+      type: object
+      required:
+      - order_id
+      properties:
+        order_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+          deprecated: true
+          description: Deprecado. Paga el usuario del token; si se envía debe coincidir (403).
+    PaymentStartResponse:
+      type: object
+      required:
+      - id
+      - order_id
+      - amount
+      - status
+      - token
+      - url
+      properties:
+        id:
+          type: string
+          format: uuid
+        order_id:
+          type: string
+          format: uuid
+        amount:
+          type: integer
+          description: Monto a pagar ahora
+          en pesos chilenos enteros.: null
+        status:
+          $ref: '#/components/schemas/PaymentStatus'
+        token:
+          type: string
+          description: Token de la transacción de Transbank (`token_ws`).
+        url:
+          type: string
+          description: Dirección de Transbank a la que el navegador envía `token_ws` por POST.
+    PaymentStatus:
+      type: string
+      enum:
+      - CREATED
+      - AUTHORIZED
+      - CAPTURED
+      - RELEASED
+      - FAILED
+      description: |
+        Estado de un intento de pago. `CREATED`: creado en Transbank, esperando
+        que la persona pague. `CAPTURED`: aprobado y cobrado. `FAILED`:
+        rechazado, cancelado, vencido o con error. `AUTHORIZED` y `RELEASED`
+        son de la captura diferida y no se usan hoy.
+    PriceOutput:
+      description: Importe como texto con 2 decimales, p. ej. "8000.00".
+      type: string
+      pattern: ^\d{1,12}\.\d{2}$
+    PurchaseLineCreate:
+      type: object
+      required:
+      - product_id
+      - lot_offer_id
+      - number_of_lots
+      properties:
+        product_id:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Producto del pedido
+        lot_offer_id:
+          type: string
+          format: uuid
+          description: Lote elegido de ese producto
+        number_of_lots:
+          type: integer
+          minimum: 1
+          maximum: 100000
+    PurchaseRequestCreate:
+      type: object
+      required:
+      - delivery_address
+      - contact_email
+      - items
+      properties:
+        user_id:
+          type: string
+          format: uuid
+          deprecated: true
+          description: Deprecado. La identidad sale del token; si se envía debe coincidir (403).
+        delivery_address:
+          type: string
+          minLength: 1
+          maxLength: 300
+        contact_email:
+          type: string
+          minLength: 3
+          maxLength: 254
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/PurchaseLineCreate'
+    PurchaseRequestItemResponse:
+      type: object
+      required:
+      - lot_offer_id
+      - product_name
+      - lot_quantity
+      - unit_of_measure
+      - unit_content
+      - content_unit
+      - number_of_lots
+      - unit_price
+      - subtotal
+      properties:
+        lot_offer_id:
+          type: string
+          format: uuid
+        product_name:
+          type: string
+        lot_quantity:
+          type: integer
+          description: Unidades que contiene cada lote
+        unit_of_measure:
+          type: string
+        unit_content:
+          oneOf:
+          - $ref: '#/components/schemas/AmountOutput'
+          - type: 'null'
+        content_unit:
+          type:
+          - string
+          - 'null'
+        number_of_lots:
+          type: integer
+        unit_price:
+          $ref: '#/components/schemas/PriceOutput'
+        subtotal:
+          $ref: '#/components/schemas/PriceOutput'
+    PurchaseRequestResponse:
+      type: object
+      required:
+      - id
+      - supplier_id
+      - source_order_id
+      - delivery_address
+      - contact_email
+      - status
+      - total_price
+      - currency
+      - items
+      - sent_at
+      - last_error
+      - created_at
+      - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        supplier_id:
+          type: string
+          format: uuid
+        source_order_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        delivery_address:
+          type: string
+        contact_email:
+          type: string
+        status:
+          type: string
+          description: |
+            `DRAFT`, `PENDING_SEND`, `SENT`, `CONFIRMED`, `REJECTED`, `CANCELLED` o
+            `FAILED`. `SENT` no implica que el proveedor haya aceptado. Los clientes
+            deben tolerar valores nuevos.
+        total_price:
+          $ref: '#/components/schemas/PriceOutput'
+        currency:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PurchaseRequestItemResponse'
+        sent_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        last_error:
+          type:
+          - string
+          - 'null'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    PurchaseRequestSend:
+      type: object
+      required: []
+      properties:
+        user_id:
+          type: string
+          format: uuid
+          deprecated: true
+          description: Deprecado. La identidad sale del token; si se envía debe coincidir (403).
+    Readiness:
+      type: object
+      required:
+      - status
+      - services
+      properties:
+        status:
+          type: string
+          enum:
+          - ok
+          - degraded
+        services:
+          type: object
+          description: Estado de cada componente interno (`users`, `community`, `suppliers`, `payments`).
+          additionalProperties:
+            type: string
+            enum:
+            - ok
+            - error
+            - unreachable
+    RejectRequest:
+      type: object
+      properties:
+        ground:
+          $ref: '#/components/schemas/RejectionGround'
+        justification:
+          type: string
+          minLength: 10
+          maxLength: 1000
+          description: Se comunica al titular
+      required:
+      - ground
+      - justification
+      additionalProperties: false
+    RejectionGround:
+      type: string
+      enum:
+      - freedom_of_expression_information
+      - legal_or_contractual_obligation
+      - public_function_or_interest
+      - public_health
+      - historical_statistical_scientific
+      - legal_claims
+      - no_erasure_ground
+      - identity_not_verified
+    RequestVerifyTokenRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+      required:
+      - email
+    ResetPasswordRequest:
+      type: object
+      properties:
+        token:
+          type: string
+        password:
+          type: string
+      required:
+      - token
+      - password
+    RoleCreate:
+      type: object
+      properties:
+        name:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{1,49}$
+        description:
+          anyOf:
+          - type: string
+            maxLength: 255
+          - type: 'null'
+      required:
+      - name
+      additionalProperties: false
+    RoleRead:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          anyOf:
+          - type: string
+          - type: 'null'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - name
+      - description
+      - created_at
+      - updated_at
+    RoleSummary:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+      required:
+      - id
+      - name
+      description: Forma reducida de un rol.
+    RoleUpdate:
+      type: object
+      properties:
+        name:
+          anyOf:
+          - type: string
+            pattern: ^[a-z][a-z0-9_-]{1,49}$
+          - type: 'null'
+        description:
+          anyOf:
+          - type: string
+            maxLength: 255
+          - type: 'null'
+      additionalProperties: false
+    SelfErasureRequestCreate:
+      type: object
+      properties:
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+        note:
+          anyOf:
+          - type: string
+            maxLength: 500
+          - type: 'null'
+          description: Sin datos personales innecesarios
+      required:
+      - password
+      additionalProperties: false
+    UnitOfMeasure:
+      type: string
+      enum:
+      - UNIT
+      - KG
+      - G
+      - L
+      - ML
+    UserCreate:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+        rut:
+          type: string
+          maxLength: 16
+        first_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        last_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        phone:
+          anyOf:
+          - type: string
+            maxLength: 30
+          - type: 'null'
+      required:
+      - email
+      - password
+      - rut
+      - first_name
+      - last_name
+      description: Datos para registrar una cuenta.
+    UserPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/UserRead'
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+      required:
+      - items
+      - total
+      - limit
+      - offset
+    UserPublic:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        first_name:
+          type: string
+        last_name:
+          type: string
+        is_active:
+          type: boolean
+        is_verified:
+          type: boolean
+      required:
+      - id
+      - email
+      - first_name
+      - last_name
+      - is_active
+      - is_verified
+      description: 'Respuesta del registro: sin RUT, teléfono ni indicadores de privilegio.'
+    UserRead:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        is_active:
+          type: boolean
+          default: true
+        is_superuser:
+          type: boolean
+          default: false
+        is_verified:
+          type: boolean
+          default: false
+        rut:
+          type: string
+        first_name:
+          type: string
+        last_name:
+          type: string
+        phone:
+          anyOf:
+          - type: string
+          - type: 'null'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoleSummary'
+          default: []
+      required:
+      - id
+      - email
+      - rut
+      - first_name
+      - last_name
+      - created_at
+      - updated_at
+      description: Perfil completo. Solo para la propia persona y administradores (incluye RUT).
+    UserUpdate:
+      type: object
+      properties:
+        email:
+          anyOf:
+          - type: string
+            format: email
+          - type: 'null'
+        password:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 128
+          - type: 'null'
+        first_name:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 100
+          - type: 'null'
+        last_name:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 100
+          - type: 'null'
+        phone:
+          anyOf:
+          - type: string
+            maxLength: 30
+          - type: 'null'
+      additionalProperties: false
+      description: Actualización parcial del propio perfil.
+    ValidationError:
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      properties:
+        loc:
+          type: array
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+        msg:
+          type: string
+        type:
+          type: string
+    VerifyRequest:
+      type: object
+      properties:
+        token:
+          type: string
+      required:
+      - token

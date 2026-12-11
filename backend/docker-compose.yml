@@ -1,0 +1,274 @@
+# Backend completo detrás de UN API Gateway: Users + Community Shopping + Suppliers + Payments.
+# Cada servicio tiene SU PROPIA base de datos. Solo el gateway publica un puerto.
+#
+#   cp .env.example .env && ./scripts/bootstrap.sh     # 1ª vez
+#   docker compose up --build
+#
+# Redes:  edge                     -> la única con salida al host (solo el gateway)
+#         backend (internal)       -> HTTP/gRPC entre microservicios, sin acceso a Internet
+#         *_db (internal)          -> cada BD solo la alcanza su servicio
+#         mail (internal)          -> Suppliers -> Mailpit (SMTP de pruebas)
+#         Payments también va en `edge` SOLO para salir a Transbank (no publica puertos).
+#
+# Secretos (./secrets, generado por bootstrap.sh; NO se versiona):
+#   jwt_private.pem          -> SOLO users-service          jwt_public.pem -> consumidores (no es secreto)
+#   community_status_secret  -> community-api (users:read-status)
+#   community_privacy_secret -> community-privacy-sync (erasure:read-feed)
+# Secreto compartido de Suppliers: SUPPLIERS_JWT_KEY en .env (lo comparten community, suppliers y gateway).
+# Secreto interno de pagos: INTERNAL_API_TOKEN en .env (lo comparten community y payments).
+
+x-users-env: &users-env
+  ENVIRONMENT: ${ENVIRONMENT:-development}
+  DATABASE_URL: postgresql+asyncpg://users:${USERS_DB_PASSWORD:?defina USERS_DB_PASSWORD en .env}@users-db:5432/users
+  JWT_PRIVATE_KEY_PATH: /run/secrets/jwt_private_key
+  JWT_KEY_ID: ${JWT_KEY_ID:-users-service-key-1}
+  JWT_ISSUER: users-service
+  JWT_SERVICE_AUDIENCE: users-service
+  # `api-gateway` es la audiencia con la que el gateway valida el token del cliente.
+  JWT_AUDIENCES: users-service,community-service,payments-service,api-gateway
+  RESET_PASSWORD_TOKEN_SECRET: ${RESET_PASSWORD_TOKEN_SECRET:?defina RESET_PASSWORD_TOKEN_SECRET en .env}
+  VERIFICATION_TOKEN_SECRET: ${VERIFICATION_TOKEN_SECRET:?defina VERIFICATION_TOKEN_SECRET en .env}
+  # El CORS lo resuelve el gateway: Users no se expone al navegador.
+  CORS_ALLOWED_ORIGINS: ""
+
+x-community-env: &community-env
+  ENVIRONMENT: ${ENVIRONMENT:-development}
+  DATABASE_URL: postgresql+psycopg://community:${COMMUNITY_DB_PASSWORD:?defina COMMUNITY_DB_PASSWORD en .env}@community-db:5432/community_shopping
+  DEMO_USERS: "false"
+  JWT_PUBLIC_KEY_PATH: /run/secrets/users_jwt_public_key
+  JWT_ISSUER: users-service
+  JWT_AUDIENCE: community-service
+  USERS_SERVICE_URL: http://users-service:8000
+  USERS_CLIENT_ID: community-shopping
+  USERS_CLIENT_SECRET_FILE: /run/secrets/community_status_secret
+  PRIVACY_CLIENT_ID: community-privacy
+  PRIVACY_CLIENT_SECRET_FILE: /run/secrets/community_privacy_secret
+  # Suppliers (gRPC). Community firma tokens de 60 s con el secreto compartido.
+  SUPPLIERS_GRPC_TARGET: suppliers:50051
+  SUPPLIERS_JWT_KEY: ${SUPPLIERS_JWT_KEY:?ejecute ./scripts/bootstrap.sh (genera SUPPLIERS_JWT_KEY en .env)}
+  SUPPLIERS_JWT_AUDIENCE: suppliers
+  SUPPLIERS_VALIDATE_PRODUCTS: ${SUPPLIERS_VALIDATE_PRODUCTS:-true}
+  CORS_ALLOWED_ORIGINS: ${COMMUNITY_CORS_ORIGINS:-http://gateway:8000}
+  # Cobro: tasa de envío estimada, reservas y secreto de la API interna que usa Payments.
+  SHIPPING_RATE_BPS: ${SHIPPING_RATE_BPS:-1000}
+  RESERVATION_MINUTES: ${RESERVATION_MINUTES:-0}
+  PAYMENT_HOLD_MINUTES: ${PAYMENT_HOLD_MINUTES:-10}
+  INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?ejecute ./scripts/bootstrap.sh (genera INTERNAL_API_TOKEN en .env)}
+
+services:
+  # ------------------------------------------------------------------ API Gateway
+  gateway:
+    build: ./services/gateway
+    restart: unless-stopped
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      USERS_URL: http://users-service:8000
+      COMMUNITY_URL: http://community-api:8000
+      SUPPLIERS_URL: http://suppliers:8000
+      PAYMENTS_URL: http://payments:8000
+      JWT_PUBLIC_KEY_PATH: /run/secrets/users_jwt_public_key
+      JWT_ISSUER: users-service
+      JWT_AUDIENCE: api-gateway
+      SUPPLIERS_JWT_KEY: ${SUPPLIERS_JWT_KEY:?ejecute ./scripts/bootstrap.sh (genera SUPPLIERS_JWT_KEY en .env)}
+      SUPPLIERS_JWT_AUDIENCE: suppliers
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
+    secrets: [users_jwt_public_key]
+    depends_on:
+      users-service: {condition: service_started}
+      community-api: {condition: service_healthy}
+      suppliers: {condition: service_healthy}
+      payments: {condition: service_healthy}
+    ports: ["8000:8000"]      # ÚNICO puerto público. En producción: detrás de un proxy HTTPS.
+    networks: [edge, backend]
+
+  # ------------------------------------------------------------------ Users
+  users-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: users
+      POSTGRES_PASSWORD: ${USERS_DB_PASSWORD}
+      POSTGRES_DB: users
+    volumes: [users_db_data:/var/lib/postgresql/data]
+    networks: [users_db]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U users -d users"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  users-migrate:
+    build: ./services/users
+    command: ["alembic", "upgrade", "head"]
+    environment: *users-env
+    secrets: [jwt_private_key]
+    depends_on:
+      users-db: {condition: service_healthy}
+    networks: [users_db]
+    restart: "no"
+
+  users-service:
+    build: ./services/users
+    restart: unless-stopped
+    environment:
+      <<: *users-env
+      # Solo el gateway alcanza este contenedor (red interna): puede fiarse de su X-Forwarded-For
+      # para que el rate limiting de login vea la IP real del cliente.
+      FORWARDED_ALLOW_IPS: "*"
+    secrets: [jwt_private_key]
+    depends_on:
+      users-db: {condition: service_healthy}
+      users-migrate: {condition: service_completed_successfully}
+    networks: [users_db, backend]
+
+  # ------------------------------------------------------------------ Community Shopping
+  community-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: community
+      POSTGRES_PASSWORD: ${COMMUNITY_DB_PASSWORD}
+      POSTGRES_DB: community_shopping
+    volumes: [community_db_data:/var/lib/postgresql/data]
+    networks: [community_db]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U community -d community_shopping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  community-api:
+    build: ./services/community_shopping      # su CMD aplica `alembic upgrade head` y arranca
+    restart: unless-stopped
+    environment: *community-env
+    secrets: [users_jwt_public_key, community_status_secret, community_privacy_secret]
+    depends_on:
+      community-db: {condition: service_healthy}
+      users-service: {condition: service_started}
+    networks: [community_db, backend]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).status == 200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+
+  # Aplica en Community las supresiones de datos que Users ya ejecutó (Ley 21.719).
+  community-privacy-sync:
+    build: ./services/community_shopping
+    command: ["python", "-m", "app.cli", "privacy-sync"]
+    restart: unless-stopped
+    environment: *community-env
+    secrets: [users_jwt_public_key, community_status_secret, community_privacy_secret]
+    depends_on:
+      community-api: {condition: service_healthy}   # esquema ya migrado
+    networks: [community_db, backend]
+
+  # ------------------------------------------------------------------ Suppliers
+  suppliers-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: suppliers
+      POSTGRES_PASSWORD: ${SUPPLIERS_DB_PASSWORD:?defina SUPPLIERS_DB_PASSWORD en .env}
+      POSTGRES_DB: suppliers
+    volumes: [suppliers_db_data:/var/lib/postgresql/data]
+    networks: [suppliers_db]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U suppliers -d suppliers"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mailpit:
+    # SMTP de pruebas: captura los correos a proveedores. UI solo en localhost:8025.
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    networks: [mail, edge]
+    ports: ["127.0.0.1:8025:8025"]
+
+  suppliers:
+    build: ./services/suppliers               # su CMD aplica migraciones y levanta REST + gRPC
+    restart: unless-stopped
+    environment:
+      APP_ENV: ${ENVIRONMENT:-development}
+      DATABASE_URL: postgresql+psycopg://suppliers:${SUPPLIERS_DB_PASSWORD}@suppliers-db:5432/suppliers
+      JWT_VERIFICATION_KEY: ${SUPPLIERS_JWT_KEY:?ejecute ./scripts/bootstrap.sh (genera SUPPLIERS_JWT_KEY en .env)}
+      JWT_ALGORITHM: HS256
+      JWT_AUDIENCE: suppliers
+      GRPC_PORT: "50051"
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      MAIL_FROM: ${MAIL_FROM:-compras@community-shopping.local}
+    depends_on:
+      suppliers-db: {condition: service_healthy}
+      mailpit: {condition: service_started}
+    networks: [suppliers_db, mail, backend]    # REST y gRPC solo dentro de `backend`
+
+  # ------------------------------------------------------------------ Payments (Webpay Plus)
+  payments-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: payments
+      POSTGRES_PASSWORD: ${PAYMENTS_DB_PASSWORD:?defina PAYMENTS_DB_PASSWORD en .env}
+      POSTGRES_DB: payments
+    volumes: [payments_db_data:/var/lib/postgresql/data]
+    networks: [payments_db]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U payments -d payments"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  payments:
+    build: ./services/payments                # su CMD aplica `alembic upgrade head` y arranca
+    restart: unless-stopped
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      DATABASE_URL: postgresql+psycopg://payments:${PAYMENTS_DB_PASSWORD}@payments-db:5432/payments
+      JWT_PUBLIC_KEY_PATH: /run/secrets/users_jwt_public_key
+      JWT_ISSUER: users-service
+      JWT_AUDIENCE: payments-service
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?ejecute ./scripts/bootstrap.sh (genera INTERNAL_API_TOKEN en .env)}
+      ORDERS_SERVICE_URL: http://community-api:8000
+      # Transbank devuelve al navegador a la dirección PÚBLICA: la del GATEWAY, que reenvía
+      # /api/v1/payments/return. Debe ser alcanzable desde el navegador de la persona.
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8000}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      # Por defecto, el entorno de integración de Transbank con sus credenciales públicas de prueba.
+      TRANSBANK_BASE_URL: ${TRANSBANK_BASE_URL:-https://webpay3gint.transbank.cl}
+      TRANSBANK_COMMERCE_CODE: ${TRANSBANK_COMMERCE_CODE:-597055555532}
+      TRANSBANK_API_SECRET: ${TRANSBANK_API_SECRET:-579B532A7440BB0C9079DED94D31EA1615BACEB56610332264630D42D0A36B1C}
+    secrets: [users_jwt_public_key]
+    depends_on:
+      payments-db: {condition: service_healthy}
+      community-api: {condition: service_healthy}
+    networks: [payments_db, backend, edge]    # `edge` solo para llegar a Transbank; no publica puertos
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).status == 200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+
+networks:
+  edge: {}
+  backend: {internal: true}
+  users_db: {internal: true}
+  community_db: {internal: true}
+  suppliers_db: {internal: true}
+  payments_db: {internal: true}
+  mail: {internal: true}   # Suppliers -> Mailpit (SMTP); la UI de Mailpit sale por `edge`
+
+volumes:
+  users_db_data:
+  community_db_data:
+  suppliers_db_data:
+  payments_db_data:
+
+secrets:
+  jwt_private_key: {file: ./secrets/jwt_private.pem}
+  users_jwt_public_key: {file: ./secrets/jwt_public.pem}
+  community_status_secret: {file: ./secrets/community_status_secret}
+  community_privacy_secret: {file: ./secrets/community_privacy_secret}

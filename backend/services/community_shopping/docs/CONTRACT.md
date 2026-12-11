@@ -39,7 +39,7 @@ código de estado.
 | Identificadores | UUID (texto) |
 | Fechas | ISO 8601. Las de entrada (`closing_at`) **deben** llevar zona horaria. Las de salida son UTC; si no traen designador de zona (hoy `communities.created_at`), se interpretan como UTC. |
 | Cantidades de entrada (`goal_amount`, `quantity`) | Número o texto decimal, > 0, hasta 9 enteros y 3 decimales |
-| Referencias de producto (`product_id`) | Texto opaco de 1–100 caracteres; Orders no consulta ni valida Catalog |
+| Referencias de producto (`product_id`) | **UUID de un producto del catálogo de Suppliers** (referencia lógica, sin clave foránea). Se verifica al crear el pedido. Ver «Referencias al catálogo de Suppliers» |
 | Cantidades de salida | **Siempre texto con 3 decimales**: `"10.000"`. Nunca como número. |
 | Textos | `title` 1–150 caracteres (se recortan espacios), `description` ≤ 2000 |
 | Unidades (`unit`) | `UNIT`, `KG`, `G`, `L`, `ML` |
@@ -49,11 +49,13 @@ informativo: **los clientes deben decidir por el código de estado, no por el te
 
 | Código | Significado |
 |---|---|
-| 403 | El usuario existe pero no tiene permiso (no es miembro, no es creador/ADMIN) |
+| 401 | Falta el token, es inválido, expiró, o no fue emitido para este servicio (`aud`). Incluye `WWW-Authenticate: Bearer` |
+| 403 | El usuario existe pero no tiene permiso (no es miembro, no es creador/ADMIN) o intenta actuar como otro usuario |
 | 404 | El recurso, el usuario o la comunidad no existe (o está inactivo) |
 | 409 | Choca con el estado actual: pedido cerrado, participación duplicada, meta superada, transición inválida |
 | 422 | Datos inválidos: de esquema (`HTTPValidationError`) o de regla de negocio (`ErrorResponse`) |
-| 501 | Integración con Users pendiente (la operación necesita validar usuarios). Temporal |
+| 501 | Integración pendiente: Suppliers sin configurar (`SUPPLIERS_JWT_KEY`). Temporal |
+| 503 | Users o Suppliers (de quienes depende la operación) no están disponibles (timeout, red, 5xx, o no se pudo enviar el correo al proveedor). **No** significa que el usuario no exista. Transitorio: reintentar |
 
 **Sin paginación.** Los listados devuelven todo. Se añadirá paginación con
 parámetros opcionales (cambio compatible).
@@ -63,51 +65,122 @@ solo donde hay restricción única (participación) y responde 409.
 
 ## Productos y pedidos con varias líneas
 
-`OrderCreate.items` permite hasta 50 líneas `{product_id, lots}`. `product_id` referencia a la tabla `products` del módulo catalog (el cliente nunca envía precios: el servidor los lee del catálogo). Al crear el pedido se guarda una copia (snapshot) del nombre, unidades por lote, precio del lote, envío y precio por unidad en `orders.items`, así un cambio posterior del catálogo no altera pedidos existentes. El formato anterior `{product_id, goal_amount, unit}` sigue aceptándose sin precios.
+`OrderCreate.items` permite enviar hasta 50 líneas `{product_id, goal_amount, unit}`.
 
 `ParticipantCreate.items` permite enviar `{product_id, quantity}` para uno o más productos del pedido. La API verifica que cada referencia pertenezca al pedido y que la suma de cantidades ACTIVE no supere la meta de esa línea. La respuesta expone esas cantidades en `item_quantities`. Los campos agregados `goal_amount`, `unit` y `quantity` se mantienen para compatibilidad con pedidos anteriores de una sola línea.
 
-El frontend lee el catálogo real con `GET /products` (hook `useCatalogo`) y muestra el costo en vivo con `POST /orders/quote`. `frontend/src/catalogoDemo.js` ya no se usa.
 
-## Catálogo, precios y monto a pagar
+## Referencias al catálogo de Suppliers
 
-**Catálogo.** El módulo `catalog` guarda cada producto en `products` con lo que interesa a quien compra: nombre, marca, descripción, categoría, presentación ("Bolsa de 1 kg"), origen, código de barras, duración, almacenamiento y el **contenido de cada unidad** (`content_amount` entero en `G` o `ML`; 1 kg = 1000 G, 1 L = 1000 ML). El precio no está en el producto sino en sus **lotes** (`product_lots`: `units` y `price` en pesos enteros). Un producto puede tener varios lotes (por ejemplo de 30 y 40 unidades); hoy cada uno tiene uno. `GET /products` (filtros `category` y `q`) y `GET /products/{id}` devuelven el producto con sus lotes, el precio de referencia por unidad sin envío y el contenido total de cada lote. Para ampliar el catálogo se añaden filas a `app/modules/catalog/seed.py` (con `SEED_CATALOG=true` se agregan al arrancar los productos que faltan, sin tocar los existentes). Orders no accede a las tablas del catálogo: pasa por `catalog/public.py`.
+El catálogo (proveedores, productos, lotes y precios) lo administra el microservicio
+**Suppliers**, con su propia base de datos. Este servicio no guarda nada de él y no hay
+claves foráneas hacia sus tablas: los `product_id` son **referencias lógicas** (el UUID
+de un `CatalogProduct`), y las partes asociadas a productos son `Order.items` y
+`OrderParticipant.item_quantities` (columnas JSON, sin cambios de esquema).
 
-**El precio lo pone el servidor.** Una línea de pedido se crea con `product_id`, `lots` y, si el producto tiene varios lotes, `lot_id` (con un solo lote no hace falta; sin `lot_id` y con varios lotes es un 422, y un `lot_id` inexistente un 404). La unidad, las unidades por lote y el precio salen del catálogo. El cliente no envía precios (`goal_amount`/`unit` junto con `lots` es un 422). Las líneas sin `lots` (`goal_amount` + `unit`) son el formato legado, sin precio; un pedido no mezcla líneas con y sin precio.
+* **Al crear un pedido con `items`** se consulta a Suppliers por gRPC (`GetProduct`):
+  si `product_id` no es un UUID → 422; si el producto no existe o no está disponible
+  (producto o proveedor desactivado) → 404; si Suppliers no responde → 503; si la
+  integración no está configurada → 501. Las reglas locales (usuario, membresía,
+  `closing_at`) se validan **antes**, sin tocar la red.
+* **Snapshot.** Se guarda en cada línea `supplier_id` y `product_name` para mostrar y
+  agrupar sin consultar a Suppliers en cada lectura. Leer pedidos nunca llama a Suppliers.
+  No se guardan precios: son de Suppliers y cambian.
+* **Pedidos de una sola meta** (sin `items`) y los anteriores a la integración no
+  consultan a Suppliers; sus líneas no traen snapshot (`supplier_id` y `product_name`
+  nulos).
+* **Unirse a un pedido** no consulta a Suppliers: solo se verifica que el producto
+  pertenezca a las líneas del pedido.
+* **Modo transitorio.** Con `SUPPLIERS_VALIDATE_PRODUCTS=false`, `product_id` vuelve a ser
+  un texto opaco de 1–100 caracteres que no se verifica (para desarrollar sin Suppliers o
+  con el catálogo ficticio del frontend). Es un puente de migración, no un modo de
+  producción: sin verificación no hay snapshot ni se pueden generar solicitudes de compra.
 
-**Cotización.** `POST /orders/quote` recibe `{items: [{product_id, lot_id?, lots}]}` y devuelve el desglose y el total sin crear nada. Usa el mismo cálculo que `create_order`, así que el costo que se muestra antes de publicar es el que se guarda.
+**Catálogo para el frontend.** El frontend solo habla con este servicio y la API de
+Suppliers es privada, así que `GET /catalog` y `GET /catalog/{product_id}` son una
+fachada de **solo lectura** que consulta a Suppliers. Los `id` que devuelven son los
+que se usan en `items[].product_id`. Solo muestra lo comprable. El catálogo ficticio
+`frontend/src/catalogoDemo.js` debe sustituirse por esta fachada; sus ids no son válidos
+con la verificación activa.
 
-**Cálculo** (`app/modules/orders/pricing.py`, montos en pesos enteros):
+## Solicitudes de compra
 
-```
-subtotal        = lotes × precio del lote
-envío           = ceil(subtotal × tasa)        # estimación de ejemplo (SHIPPING_RATE_BPS, 1000 = 10 %)
-unidades        = lotes × unidades por lote    # es la meta de la línea
-precio unitario = ceil((subtotal + envío) / unidades)
-monto a pagar   = Σ unidades elegidas × precio unitario de su línea
-```
+Cuando un pedido está `CLOSED`, quien lo creó (o un admin de la comunidad) puede pedir a
+Suppliers que compre lotes de sus productos:
 
-Ejemplo: 2 lotes de 30 unidades a $90.000 → subtotal $180.000, envío $18.000, 60 unidades, **$3.300 por unidad**; quien toma 5 unidades paga $16.500.
+| Operación | Descripción |
+|---|---|
+| `POST /orders/{id}/purchase-requests` | Crea la solicitud (estado `DRAFT`) |
+| `GET /orders/{id}/purchase-requests` | Lista las solicitudes del pedido |
+| `POST /orders/{id}/purchase-requests/{request_id}/send` | La envía al proveedor por correo |
 
-El precio unitario, el nombre y los datos del lote se guardan al crear el pedido (instantánea en `orders.items`), así que un cambio posterior del catálogo o de la tasa no altera pedidos existentes. En líneas con precio las cantidades son enteras.
+* **Referencia lógica en ambos sentidos.** La solicitud lleva `source_order_id` = id del
+  pedido; el pedido no guarda nada de la solicitud: se consulta a Suppliers por ese id.
+  Suppliers es la fuente de verdad del estado, los precios y el total.
+* Cada línea indica `product_id` (del pedido), `lot_offer_id` (un lote vigente de ese
+  producto) y `number_of_lots`. **No acepta precios** (422): Suppliers calcula el total
+  con los precios vigentes. Una solicitud va a UN proveedor; un pedido con productos de
+  varios proveedores genera una solicitud por proveedor (mezclarlos → 422).
+* **Sin duplicados:** si ya hay una solicitud vigente (`DRAFT`, `PENDING_SEND`, `SENT`,
+  `CONFIRMED` o `FAILED`) de ese pedido al mismo proveedor → 409. `CANCELLED` y `REJECTED`
+  liberan el pedido. La comprobación se hace con el pedido bloqueado.
+* **Enviar es idempotente:** si ya está `SENT` no se reenvía. `SENT` significa que el correo
+  salió, **no** que el proveedor aceptó la compra; la confirmación o el rechazo los registra
+  Suppliers. Si el envío falla → 503, la solicitud queda `FAILED` en Suppliers y se reintenta
+  repitiendo `send`.
+* La solicitud debe pertenecer al pedido de la URL (si no, 404) y el pedido no puede estar
+  `CANCELLED` (409).
+* El estado (`status`) es texto: `DRAFT`, `PENDING_SEND`, `SENT`, `CONFIRMED`, `REJECTED`,
+  `CANCELLED`, `FAILED`. **Los clientes deben tolerar valores nuevos.**
+* Importes de salida como texto con 2 decimales (`"8000.00"`), igual que Suppliers.
 
-**Duración.** Un pedido con precio dura como máximo `ORDER_DURATION_DAYS` (7 por defecto): si no se indica `closing_at` se usa ese plazo, y uno más lejano es un 422. Debe ser igual o menor a la vigencia de la autorización del pago; confirmar el valor real con Transbank.
+La integración usa la interfaz gRPC de Suppliers; ver `docs/suppliers-service.md`.
 
-## Pagos (Webpay Plus, pago inmediato)
+## Autenticación y el servicio Users
 
-`ParticipantResponse.payment_status` (`PENDING`, `AUTHORIZED`, `CAPTURED`, `RELEASED`, `EXPIRED`, `FAILED`) acompaña a `status` (`ACTIVE` / `WITHDRAWN`). El pago es **inmediato**: se cobra al pagar y pasa a `CAPTURED`. `AUTHORIZED` y `RELEASED` son de la captura diferida y hoy no se usan.
+Todo `/api/v1` exige `Authorization: Bearer <JWT>` emitido por Users (RS256).
 
-**Flujo.** `POST /payments` (`start_payment`) crea la transacción en el entorno de integración de Transbank y devuelve `url` y `token`; el navegador envía `token_ws` a esa `url` por POST y la persona paga allí. Transbank devuelve al navegador a `GET|POST /api/v1/payments/return` (ruta fuera del contrato JSON: confirma el pago y redirige al frontend con `?pago=aprobado|rechazado|cancelado|expirado|error&pedido=<id>`). El retorno es idempotente.
+* **Validación local.** Este servicio comprueba firma (clave pública), `iss = users-service`,
+  `aud` que incluya `community-service`, `exp` y que `sub` sea UUID, **sin llamar a Users**.
+  Rechaza `alg=none`, HS256 y cualquier otro algoritmo. Nunca tiene la clave privada
+  (se niega a arrancar si se le entrega).
+* **La identidad sale del token.** `created_by`, `acting_user_id` y `user_id` de los cuerpos (incluidos los de las solicitudes de compra)
+  están **deprecados y son opcionales**; si se envían deben coincidir con el token (si no,
+  `403`). Es un cambio **compatible** (hacer opcional lo que era obligatorio), conforme a las
+  reglas de versionado de este documento. Cada usuario solo puede retirarse a sí mismo
+  (`DELETE /orders/{id}/participants/{user_id}`) y consultar sus propias comunidades
+  (`GET /users/{user_id}/communities`).
+* **Un JWT sigue válido tras desactivar al usuario** (no se revocan; vida de 30 min). Por eso
+  las operaciones que escriben vuelven a preguntar a Users si el usuario (y quien invita)
+  sigue activo: un usuario desactivado recibe `404 User not found` aunque su token no haya
+  expirado. Las lecturas no consultan a Users y siguen funcionando con un JWT válido aunque
+  Users esté caído.
+* **Llamadas a Users con credenciales de máquina** (OAuth2 client credentials, scope mínimo,
+  token de vida corta renovado automáticamente). Detalle y reglas en
+  [`users-service.openapi.yaml`](users-service.openapi.yaml).
+* **Si Users falla** → `503`, nunca "usuario inexistente". Solo un `404` con
+  `{"detail": "USER_NOT_FOUND"}` significa que no existe.
+* **Modo demostración** (`DEMO_USERS=true`, solo desarrollo): sin JWT, la identidad la declara
+  el cliente en el cuerpo y Users se sustituye por un directorio ficticio. El servicio **se
+  niega a arrancar** con `ENVIRONMENT=production`.
 
-**Qué se cobra.** Lo que falta pagar: `amount_due` + `pending_amount` − `amount_paid`. Quien aún no pagó paga el total de sus unidades. Quien ya pagó y suma unidades (`PATCH` de la participación) deja esas unidades **apartadas** en `pending_items` y paga solo la diferencia en un segundo pago; las unidades no se incorporan hasta que ese pago se apruebe. Si falla, se cancela o vence, se liberan.
+## Supresión de datos personales (Ley 21.719)
 
-**Reserva.** Ocupan unidades las participaciones `ACTIVE` con pago `AUTHORIZED`/`CAPTURED` (no vencen), las `PENDING` cuya reserva (`reserved_until`) sigue vigente y las unidades extra apartadas vigentes. Al iniciar un pago se apartan por `PAYMENT_HOLD_MINUTES` (10 por defecto); `RESERVATION_MINUTES` rige desde que la persona se une (en Docker Compose, 10). Una reserva vencida libera las unidades y la persona puede volver a participar. Una participación pagada no puede retirarse (409).
+Este servicio no guarda nombre, correo ni RUT, solo el UUID del usuario como referencia a
+Users. Cuando Users suprime a un usuario, el proceso `privacy-sync` consume su feed y
+**desvincula** al usuario aquí (idempotente, con registro de auditoría sin el id del usuario):
 
-**Concurrencia.** Unirse, sumar unidades, iniciar un pago y registrar su resultado bloquean la fila del pedido (`SELECT ... FOR UPDATE`): si otra persona lo está modificando, la solicitud espera su turno y después recalcula lo que queda.
+| Dato | Qué se hace |
+|---|---|
+| Membresías (`community_members`) | Se eliminan |
+| `communities.created_by` | Pasa a `NULL` |
+| `orders.created_by` | Pasa al id nulo `00000000-0000-0000-0000-000000000000` |
+| Participaciones en pedidos **abiertos** | Se retiran (`WITHDRAWN`, su cantidad vuelve a estar disponible) y se anonimizan |
+| Participaciones en pedidos **cerrados** | Se conservan anonimizadas (otros participantes dependen de ellas) |
 
-**Pedido vencido.** Con pago inmediato no hay liberación ni reembolso automáticos: si el pedido vence sin completarse solo se muestra su estado. Las unidades pagadas siguen siendo de quien las pagó hasta que se cancele la compra.
-
-**Entorno.** Por defecto usa el entorno de integración de Transbank (`TRANSBANK_BASE_URL`, `TRANSBANK_COMMERCE_CODE`, `TRANSBANK_API_SECRET`, con las credenciales públicas de prueba), `PUBLIC_API_URL` (adonde Transbank devuelve al navegador) y `FRONTEND_URL` (adonde se lo redirige). Si Transbank no responde, `POST /payments` da 502.
+Decisiones de negocio abiertas: una comunidad puede quedar **sin ADMIN** si el suprimido era
+el único (no se reasigna automáticamente), y se conserva el historial anonimizado de pedidos
+cerrados. Valide ambas con su asesor legal y con negocio.
 
 ## Reglas de negocio que el contrato garantiza
 
@@ -136,16 +209,11 @@ El precio unitario, el nombre y los datos del lote se guardan al crear el pedido
 
 ## Pendientes y decisiones abiertas
 
-* **Autenticación.** Hoy `created_by`, `user_id` y `acting_user_id` los envía el
-  cliente sin verificar: cualquiera puede actuar como cualquiera. Debe
-  resolverse antes de exponer la API; al pasar a un token, estos campos
-  desaparecerán del cuerpo (cambio incompatible → `/api/v2`, o tratarlos como
-  opcionales y deprecados).
-* **Integración con Users.** `RemoteUsersClient` no está implementado, así que
-  `create_community`, `add_member`, `list_user_communities`, `create_order`,
-  `join_order` y `change_order_status` responden 501 con la composición real
-  (con Users simulado, como en los tests, funcionan). Falta decidir cómo se
-  responde si Users no está disponible (propuesta: 503).
+* **Cliente `UsersClient` sin caché.** Cada escritura consulta a Users (2 s de timeout). Si la
+  carga lo exige, añadir una caché de estados con TTL corto (el costo: una desactivación tarda
+  ese TTL en notarse).
+* **Frontend.** Debe enviar `Authorization: Bearer` (login en Users) y dejar de enviar los
+  campos deprecados.
 * **Gestión de membresías.** Aún no hay endpoints para cambiar el rol, retirar
   a un miembro (`REMOVED`) ni aprobar solicitudes (`PENDING`); esos estados
   existen en el modelo pero hoy solo se crea `ACTIVE`.

@@ -401,19 +401,3 @@ def test_public_membership_and_role_queries(api, make_user, session_factory):
         assert public.has_role(removed, cid, CommunityRole.MEMBER) is False
 
 
-# ---------------------------------- integración con Users (aún pendiente)
-
-def test_real_users_client_reports_501_on_user_dependent_routes(plain_client, session_factory):
-    """Con la composición real, validar usuarios responde 501 (Users no existe aún)."""
-    community_id = _insert(session_factory)
-    admin_id = uuid4()
-    _insert_member(session_factory, admin_id, community_id, role=CommunityRole.ADMIN)
-
-    created = plain_client.post(
-        f"{API}/communities/",
-        json={"name": "X", "location": "Y", "created_by": str(uuid4())},
-    )
-    added = _add_member(plain_client, community_id, admin_id, uuid4())
-    listed = plain_client.get(f"{API}/users/{uuid4()}/communities")
-
-    assert (created.status_code, added.status_code, listed.status_code) == (501, 501, 501)

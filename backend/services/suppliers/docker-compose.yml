@@ -1,0 +1,84 @@
+# Suppliers: base de datos propia + Mailpit (correo de pruebas) + el servicio.
+#
+# Independiente del compose de community_shopping: no comparten base de datos.
+# Solo comparten la red externa `community_shopping_services`, para que
+# CommunityShopping llegue por gRPC a `suppliers:50051` (ver el README del backend).
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-suppliers}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-suppliers}
+      POSTGRES_DB: ${POSTGRES_DB:-suppliers}
+    volumes:
+      - suppliers_postgres_data:/var/lib/postgresql/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    # PostgreSQL NO se publica. Para conectarte desde tu máquina (solo localhost):
+    # ports:
+    #   - "127.0.0.1:5433:5432"
+
+  mailpit:
+    # Servidor SMTP de pruebas: captura los correos sin entregarlos a nadie.
+    # Conviene fijar una versión concreta en lugar de `latest`.
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    networks:
+      - internal
+    ports:
+      # Interfaz web: http://localhost:8025 (solo localhost).
+      - "127.0.0.1:8025:8025"
+    # El SMTP (1025) solo es accesible dentro de la red `internal`.
+
+  suppliers:
+    build: .
+    restart: unless-stopped
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # Si la contraseña tiene caracteres especiales, debe ir codificada en la URL.
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-suppliers}:${POSTGRES_PASSWORD:-suppliers}@db:5432/${POSTGRES_DB:-suppliers}
+      # Sin clave JWT el servicio no arranca (nunca corre sin autenticación).
+      JWT_VERIFICATION_KEY: ${JWT_VERIFICATION_KEY:?Define JWT_VERIFICATION_KEY en .env (ver .env.example)}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      JWT_ISSUER: ${JWT_ISSUER:-}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-suppliers}
+      GRPC_PORT: 50051
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      MAIL_FROM: ${MAIL_FROM:-compras@community-shopping.local}
+    depends_on:
+      db:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    ports:
+      # SOLO desarrollo y solo en localhost. En producción se QUITAN estos
+      # puertos: REST es privado (lo consume un gateway/backend de acceso por la
+      # red interna) y gRPC solo lo alcanzan los microservicios autorizados.
+      - "127.0.0.1:8001:8000"     # REST
+      - "127.0.0.1:50051:50051"   # gRPC
+    networks:
+      - internal
+      - microservices
+
+networks:
+  internal:
+    driver: bridge
+  # Red compartida con los demás microservicios (solo el contenedor `suppliers` se
+  # une). Se crea UNA vez para todo el backend:
+  #   docker network create community_shopping_services
+  # Es `external` para que no importe cuál servicio se levante primero.
+  microservices:
+    name: community_shopping_services
+    external: true
+
+volumes:
+  suppliers_postgres_data:

@@ -1,15 +1,28 @@
 # Community Shopping
 
-Monolito modular (FastAPI + SQLAlchemy 2.0 + PostgreSQL) con dos módulos:
-`communities` y `orders`. Requiere Python 3.11 o superior.
+Monolito modular (FastAPI + SQLAlchemy 2.0 + PostgreSQL) con tres módulos:
+`communities`, `orders` y `catalog` (fachada de solo lectura de Suppliers).
+Requiere Python 3.11 o superior.
 
-**Users es un microservicio aparte** (no implementado aquí): este servicio no
+> En el conjunto del backend **no se expone directamente**: el único punto de entrada público es el
+> API Gateway (`../gateway`). Esta fachada de catálogo se mantiene aquí a propósito (el gateway
+> la reenvía); el dueño del catálogo sigue siendo Suppliers.
+
+**Users es un microservicio aparte** (`backend/services/users`): este servicio no
 tiene tabla `users` ni claves foráneas hacia ella. Los ids de usuario son UUID
-simples y se validan mediante el contrato `UsersClient`
-(`app/shared/users_client.py`). El cliente real está pendiente; en pruebas se
-usa un mock.
+simples. La **identidad** sale del JWT que emite Users (validado localmente con su
+clave pública) y el **estado** del usuario (¿existe? ¿está activo?) se consulta a
+Users con credenciales de máquina a través del contrato `UsersClient`
+(`app/shared/users_client.py`). Ver [Integración con Users](#integración-con-users).
 
 ## Levantar con Docker Compose
+
+El conjunto completo (Users + Community, cada uno con su base de datos) se levanta
+desde la raíz del backend: ver [`../../README.md`](../../README.md).
+
+Para trabajar **solo con este servicio** (sin Users), `docker-compose.yml` arranca en
+**modo demostración** (`DEMO_USERS=true`): sin JWT y con usuarios ficticios. Es solo para
+desarrollo y el servicio se niega a arrancar así con `ENVIRONMENT=production`.
 
 ```bash
 cd backend/services/community_shopping
@@ -53,7 +66,8 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-Usan SQLite en memoria (no requieren PostgreSQL). Para ejecutarlas contra
+Usan SQLite en memoria (no requieren PostgreSQL); simulan Users con `MockTransport`/mocks, y
+`tests/test_auth.py` firma JWT reales con un par de claves de prueba. Para ejecutarlas contra
 PostgreSQL: `TEST_DATABASE_URL=postgresql+psycopg://... pytest` (usa una base
 de pruebas: se crean y eliminan las tablas).
 
@@ -105,18 +119,102 @@ vuelve a participar, se reutiliza su misma fila. La
 validación bloquea la fila del pedido (`SELECT ... FOR UPDATE`) para que
 participaciones simultáneas no la excedan.
 
-## Pendiente: integración con Users
+## Integración con Users
 
-`RemoteUsersClient` lanza `PendingFeatureError` (501). Hasta implementarlo, los
-endpoints de `communities` y `orders` que validan usuarios (crear comunidad,
-incorporar miembros, comunidades de un usuario, crear pedido, participar,
-cambiar estado) responden 501 con la composición real; con Users simulado, como
-en los tests, funcionan.
+| Qué | Cómo |
+|---|---|
+| ¿Quién hace la petición? | JWT RS256 de Users en `Authorization: Bearer`, validado **localmente** (`app/shared/auth.py`, `app/shared/security.py`). Sin token: `401`. |
+| ¿Quién actúa en cada operación? | Siempre el `sub` del token. Los campos `created_by` / `acting_user_id` / `user_id` de los cuerpos están **deprecados**; si se envían deben coincidir (`403` si no). |
+| ¿El usuario sigue activo? | `RemoteUsersClient.is_active_user` → `GET /api/v1/internal/users/{id}` con un token de servicio (scope `users:read-status`). Se consulta en cada escritura, porque un JWT sigue siendo válido tras desactivar al usuario. |
+| Si Users falla | `503` (nunca "usuario inexistente"). Las lecturas con JWT válido siguen funcionando. |
+| Supresión de datos (Ley 21.719) | `python -m app.cli privacy-sync` consume el feed de Users y desvincula al usuario aquí. Ver `docs/CONTRACT.md`. |
 
-## Pagos con Webpay Plus (entorno de integración)
+### Variables de entorno
 
-El pago es inmediato y usa el entorno de pruebas de Transbank con sus credenciales públicas (no hay que configurar nada). Flujo: `POST /api/v1/payments` → el navegador paga en Webpay → Transbank vuelve a `/api/v1/payments/return` → se redirige al frontend con `?pago=...&pedido=...`. Detalles y reglas en `docs/CONTRACT.md`.
+| Variable | Uso |
+|---|---|
+| `JWT_PUBLIC_KEY` / `JWT_PUBLIC_KEY_PATH` | Clave **pública** de Users (no es secreta). Si recibe una privada, el servicio no arranca |
+| `JWT_ISSUER` / `JWT_AUDIENCE` | `users-service` / `community-service` |
+| `USERS_SERVICE_URL` | p. ej. `http://users-service:8000` |
+| `USERS_CLIENT_ID` + `USERS_CLIENT_SECRET` (o `_FILE`) | Credenciales de máquina con scope `users:read-status` |
+| `PRIVACY_CLIENT_ID` + `PRIVACY_CLIENT_SECRET` (o `_FILE`) | Credenciales **distintas**, solo `erasure:read-feed`, para `privacy-sync` (si faltan, usa las de arriba) |
+| `PRIVACY_SYNC_INTERVAL_SECONDS` | Periodo del bucle (300) |
+| `ENVIRONMENT` | `production` rechaza `DEMO_USERS=true` y CORS `*` |
+| `CORS_ALLOWED_ORIGINS` | Lista separada por comas (por defecto `*`, solo desarrollo) |
 
-Para probar un pago en el entorno de integración (según la documentación de Transbank): tarjeta de crédito aprobada `4051 8856 0044 6623`, rechazada `5186 0595 5959 0568`; CVV `123`, cualquier vencimiento futuro; en la página de autenticación RUT `11.111.111-1` y clave `123`.
+Al arrancar, el servicio **falla de inmediato** si falta alguna de las anteriores (en vez de
+fallar en la primera petición).
 
-Variables opcionales: `RESERVATION_MINUTES` (reserva desde que se une; 10 en Docker Compose), `PAYMENT_HOLD_MINUTES` (reserva al iniciar el pago, 10), `PUBLIC_API_URL` y `FRONTEND_URL` (adonde vuelve el navegador), y `TRANSBANK_BASE_URL`, `TRANSBANK_COMMERCE_CODE`, `TRANSBANK_API_SECRET` para otro entorno.
+### Sincronizar supresiones
+
+```bash
+python -m app.cli privacy-sync --once     # un ciclo (cron)
+python -m app.cli privacy-sync            # bucle (el compose raíz lo ejecuta como servicio)
+```
+
+Es idempotente y registra cada supresión en la tabla `erasure_log` (sin el id del usuario).
+Si Users no responde, reintenta en el siguiente ciclo.
+
+## Integración con Suppliers
+
+Se comunica con Suppliers por **gRPC** (su interfaz entre microservicios), mediante el
+contrato `SuppliersClient` (`app/shared/suppliers_client.py`), igual que `UsersClient`.
+Las operaciones de Suppliers que usa y los permisos que solicita están en
+[`docs/suppliers-service.md`](docs/suppliers-service.md); el comportamiento visible
+de la API, en [`docs/CONTRACT.md`](docs/CONTRACT.md).
+
+| Qué | Cómo |
+|---|---|
+| `product_id` de un pedido | Referencia lógica verificada con `GetProduct`; se guarda `supplier_id` y `product_name` |
+| `GET /catalog`, `GET /catalog/{id}` | Fachada de solo lectura para el frontend |
+| `POST /orders/{id}/purchase-requests` | Pide a Suppliers comprar lotes de un pedido `CLOSED` (`source_order_id` = id del pedido) |
+| `GET /orders/{id}/purchase-requests` | Las solicitudes del pedido, consultadas a Suppliers |
+| `POST /orders/{id}/purchase-requests/{rid}/send` | Suppliers envía el correo al proveedor (idempotente) |
+
+**Autenticación entre servicios.** Cada llamada lleva un JWT de 60 s firmado con
+`SUPPLIERS_JWT_KEY`, que debe ser **idéntica** a `JWT_VERIFICATION_KEY` en el `.env` de
+Suppliers. Solicita solo `catalog:read`, `purchases:read`, `purchases:write` y
+`purchases:send` (nunca `catalog:write`).
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(48))"   # el MISMO valor en ambos .env
+```
+
+**Errores.** Suppliers no disponible → 503 · integración sin configurar → 501 ·
+producto inexistente o desactivado → 404. Los detalles internos (direcciones, motivos de
+rechazo de credenciales) no llegan al cliente; quedan en el log.
+
+### Probar el flujo completo
+
+```bash
+# 1) Suppliers: levantar y cargar el catálogo de demostración (imprime los ids de producto)
+cd ../suppliers && docker compose up -d --build
+docker compose exec suppliers python scripts/seed_demo.py
+
+# 2) Community Shopping, con SUPPLIERS_JWT_KEY en su .env
+cd ../community_shopping && docker compose up -d --build
+
+# 3) El frontend (o curl) lista el catálogo real y arma pedidos con esos ids
+curl -s localhost:8000/api/v1/catalog | head -c 600
+```
+
+### Variables de entorno
+
+| Variable | Por defecto | Descripción |
+|---|---|---|
+| `SUPPLIERS_GRPC_TARGET` | `localhost:50051` (`suppliers:50051` en Compose) | Servidor gRPC de Suppliers |
+| `SUPPLIERS_JWT_KEY` | — | Clave de firma (misma que `JWT_VERIFICATION_KEY` de Suppliers). Sin ella, 501 |
+| `SUPPLIERS_JWT_AUDIENCE` · `SUPPLIERS_JWT_ISSUER` | `suppliers` · vacío | Deben coincidir con Suppliers |
+| `SUPPLIERS_TIMEOUT_SECONDS` | `5` | Plazo de cada llamada |
+| `SUPPLIERS_TLS_CA_FILE` (+ `_CERT_FILE`, `_KEY_FILE` para mTLS) | vacío | TLS hacia Suppliers (recomendado fuera de local) |
+| `SUPPLIERS_VALIDATE_PRODUCTS` | `true` | `false` = modo **transitorio**: `product_id` opaco sin verificar |
+| `SERVICE_NAME` | `community_shopping` | Identidad (`sub`) ante Suppliers |
+
+### Contrato gRPC
+
+`app/proto/suppliers.proto` es una **copia**: lo define y versiona Suppliers.
+`tests/test_suppliers_contract.py` falla si difiere del original (cuando conviven en el
+repositorio) o si el cliente llama a RPCs que no existen o pide menos permisos de los
+que Suppliers exige. Para actualizarla: copia el archivo y ejecuta
+`python scripts/generate_proto.py`. El código generado no se versiona (depende de la
+versión de protobuf); el `Dockerfile` y `pytest` lo generan.

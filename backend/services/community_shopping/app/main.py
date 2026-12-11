@@ -1,42 +1,40 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.modules.catalog.api.routes import router as catalog_router
 from app.modules.communities.api.routes import (
     router as communities_router,
     user_communities_router,
 )
-from app.modules.catalog.api.routes import router as catalog_router
-from app.modules.catalog.seed import seed_products
 from app.modules.communities.seed import seed_communities
+from app.modules.orders.api.internal_routes import router as internal_router
 from app.modules.orders.api.routes import router as orders_router
-from app.modules.payments.api.routes import router as payments_router
 from app.shared.config import get_settings
 from app.shared.database import SessionLocal
 from app.shared.exceptions import (
     BusinessRuleViolation,
     ConflictError,
     NotFoundError,
-    PaymentGatewayError,
+    ExternalServiceError,
     PendingFeatureError,
     PermissionDeniedError,
+    ServiceUnavailableError,
 )
+from app.shared.auth import get_principal
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Las tablas las crea Alembic (`alembic upgrade head`), no la aplicación.
-    settings = get_settings()
+    # Falla al arrancar si falta configuración de Users/JWT o si el modo demo es inseguro.
+    get_settings().validate_runtime()
 
-    if settings.seed_communities:
+    # Las tablas las crea Alembic (`alembic upgrade head`), no la aplicación.
+    if get_settings().seed_communities:
         with SessionLocal() as db:
             seed_communities(db)
-
-    if settings.seed_catalog:
-        with SessionLocal() as db:
-            seed_products(db)
 
     yield
 
@@ -51,7 +49,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Solo desarrollo
+    allow_origins=list(get_settings().cors_allowed_origins),
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -65,7 +63,8 @@ _HTTP_STATUS_BY_ERROR = {
     PermissionDeniedError: 403,
     BusinessRuleViolation: 422,
     PendingFeatureError: 501,
-    PaymentGatewayError: 502,
+    ExternalServiceError: 503,
+    ServiceUnavailableError: 503,
 }
 
 
@@ -93,8 +92,13 @@ def health():
     return {"status": "ok"}
 
 
-app.include_router(communities_router, prefix="/api/v1")
-app.include_router(user_communities_router, prefix="/api/v1")
-app.include_router(catalog_router, prefix="/api/v1")
-app.include_router(orders_router, prefix="/api/v1")
-app.include_router(payments_router, prefix="/api/v1")
+# Todo /api/v1 exige un JWT válido de Users (salvo modo demostración).
+_AUTHENTICATED = [Depends(get_principal)]
+
+app.include_router(communities_router, prefix="/api/v1", dependencies=_AUTHENTICATED)
+app.include_router(user_communities_router, prefix="/api/v1", dependencies=_AUTHENTICATED)
+app.include_router(orders_router, prefix="/api/v1", dependencies=_AUTHENTICATED)
+app.include_router(catalog_router, prefix="/api/v1", dependencies=_AUTHENTICATED)
+
+# API interna para el microservicio de pagos (secreto compartido; el gateway no la expone).
+app.include_router(internal_router)

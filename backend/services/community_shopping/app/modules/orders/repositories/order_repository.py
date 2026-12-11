@@ -1,12 +1,12 @@
 from datetime import datetime
 from decimal import Decimal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.modules.orders.models.order import Order
+from app.modules.orders.models.order import Order, OrderStatus
 from app.modules.orders.models.order_participant import (
     OrderParticipant,
     ParticipantPaymentStatus,
@@ -68,10 +68,10 @@ class OrderRepository:
         )
 
     def sum_active_quantity(self, order_id: UUID, now: datetime) -> Decimal:
-        """Suma las unidades que están tomadas (ocupadas) en el pedido.
+        """Suma las unidades tomadas (ocupadas) en el pedido.
 
-        Cuentan los participantes ACTIVE con pago autorizado o capturado, y
-        los que aún no pagan pero tienen la reserva vigente (o sin vencimiento).
+        Cuentan los participantes ACTIVE con pago capturado/autorizado y los que aún no
+        pagan pero tienen la reserva vigente (o sin vencimiento).
         Debe coincidir con `OrderService._holds_units`.
         """
         holds_units = or_(
@@ -125,3 +125,40 @@ class OrderRepository:
         self._db.refresh(participant)
 
         return participant
+
+    # --- Supresión de datos de un usuario (Ley 21.719) -----------------------
+
+    def erase_user(self, user_id: UUID, erased_user_id: UUID) -> dict[str, int]:
+        """Desvincula al usuario de pedidos y participaciones. Idempotente; hace commit.
+
+        * Participaciones: pasan a un seudónimo aleatorio propio de cada fila (la restricción
+          única pedido+usuario se respeta y las filas no quedan vinculables entre sí). Si el
+          pedido sigue ABIERTO, además se retira (WITHDRAWN) y su cantidad vuelve a quedar
+          disponible; en pedidos ya cerrados se conserva el registro anonimizado porque los
+          demás participantes dependen de él.
+        * Pedidos creados por el usuario: el creador pasa a `erased_user_id`.
+        """
+        rows = self._db.execute(
+            select(OrderParticipant, Order.status)
+            .join(Order, Order.id == OrderParticipant.order_id)
+            .where(OrderParticipant.user_id == user_id)
+        ).all()
+
+        withdrawn = 0
+        for participant, order_status in rows:
+            if order_status == OrderStatus.OPEN and participant.status == ParticipantStatus.ACTIVE:
+                participant.status = ParticipantStatus.WITHDRAWN
+                withdrawn += 1
+            participant.user_id = uuid4()
+
+        orders = self._db.query(Order).filter(Order.created_by == user_id).update(
+            {Order.created_by: erased_user_id}, synchronize_session=False
+        )
+
+        self._db.commit()
+
+        return {
+            "participations_anonymized": len(rows),
+            "participations_withdrawn": withdrawn,
+            "orders_unlinked": orders,
+        }

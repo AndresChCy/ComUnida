@@ -1,0 +1,57 @@
+# Ejemplo de despliegue de Users Service con SU PROPIA base de datos.
+# Genere las claves antes:  python -m app.cli generate-keys --out ./keys
+# (la clave privada solo se monta en este servicio; a los demás microservicios se les entrega jwt_public.pem)
+services:
+  users-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: users
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD en .env}
+      POSTGRES_DB: users
+    volumes:
+      - users_db_data:/var/lib/postgresql/data
+    networks: [users_db]          # red interna; SIN `ports:` -> PostgreSQL no se publica
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U users -d users"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    build: .
+    command: ["alembic", "upgrade", "head"]
+    environment: &app_env
+      DATABASE_URL: postgresql+asyncpg://users:${POSTGRES_PASSWORD}@users-db:5432/users
+      JWT_PRIVATE_KEY_PATH: /run/secrets/jwt_private_key
+    env_file: [.env]
+    secrets: [jwt_private_key]
+    depends_on:
+      users-db: {condition: service_healthy}
+    networks: [users_db]
+    restart: "no"
+
+  users-service:
+    build: .
+    restart: unless-stopped
+    environment: *app_env
+    env_file: [.env]
+    secrets: [jwt_private_key]
+    depends_on:
+      users-db: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+    ports:
+      - "8000:8000"               # en producción, expóngalo solo vía reverse proxy HTTPS
+    networks: [users_db, microservices]
+
+networks:
+  users_db:
+    internal: true
+  microservices: {}               # red compartida con Community/Orders (solo HTTP, nunca la BD)
+
+volumes:
+  users_db_data:
+
+secrets:
+  jwt_private_key:
+    file: ./keys/jwt_private.pem  # el contenedor corre como UID 10001: el archivo debe ser legible por él

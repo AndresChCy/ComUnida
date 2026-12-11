@@ -1,0 +1,54 @@
+# Levanta el servicio de pagos con su propia base de datos. community_shopping
+# (pedidos) corre aparte; ver ORDERS_SERVICE_URL. Para ejecutar ambos juntos,
+# usa el docker-compose.yml de la raíz de backend/ (ahí payments no publica puerto: entra por el gateway).
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-payments}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-payments}
+      POSTGRES_DB: ${POSTGRES_DB:-payments}
+    volumes:
+      - payments_postgres_data:/var/lib/postgresql/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-payments}:${POSTGRES_PASSWORD:-payments}@db:5432/${POSTGRES_DB:-payments}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?defina INTERNAL_API_TOKEN en .env}
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      JWT_PUBLIC_KEY_PATH: /run/secrets/users_jwt_public_key
+      JWT_ISSUER: ${JWT_ISSUER:-users-service}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-payments-service}
+      ORDERS_SERVICE_URL: ${ORDERS_SERVICE_URL:-http://host.docker.internal:8000}
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8000}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
+    secrets: [users_jwt_public_key]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8001:8000"
+    networks:
+      - internal
+
+networks:
+  internal:
+    driver: bridge
+
+volumes:
+  payments_postgres_data:
+
+secrets:
+  users_jwt_public_key: {file: ${JWT_PUBLIC_KEY_PATH:-./secrets/jwt_public.pem}}

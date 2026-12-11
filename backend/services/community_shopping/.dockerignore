@@ -5,3 +5,8 @@ __pycache__
 .pytest_cache
 tests
 *.db
+# El código gRPC se genera dentro de la imagen.
+app/proto/*_pb2.py
+app/proto/*_pb2_grpc.py
+app/proto/*_pb2.pyi
+app/proto/*_pb2_grpc.pyi

@@ -33,5 +33,12 @@ class PendingFeatureError(DomainError):
     """Funcionalidad prevista pero todavía no implementada."""
 
 
-class PaymentGatewayError(DomainError):
-    """La pasarela de pago (Transbank) no respondió o rechazó la solicitud."""
+class ExternalServiceError(DomainError):
+    """Un microservicio del que depende la operación (Suppliers, Users) no está disponible o falló."""
+
+
+class ServiceUnavailableError(ExternalServiceError):
+    """Users no respondió correctamente.
+
+    NO equivale a "el usuario no existe": el cliente debe reintentar más tarde.
+    """

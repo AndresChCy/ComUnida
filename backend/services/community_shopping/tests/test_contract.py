@@ -74,7 +74,7 @@ def test_schemas_match(contract, live):
             continue
 
         # Valores reutilizables que la app expresa en línea, no como componente.
-        if name in {"AmountInput", "AmountOutput"}:
+        if name in {"AmountInput", "AmountOutput", "PriceOutput"}:
             continue
 
         assert name in live_schemas, f"esquema {name} ausente en la aplicación"
@@ -85,7 +85,7 @@ def test_schemas_match(contract, live):
             continue
 
         assert set(actual.get("properties", {})) == set(expected["properties"]), name
-        assert set(actual.get("required", [])) == set(expected.get("required", [])), name
+        assert set(actual.get("required", [])) == set(expected["required"]), name
 
 
 def test_app_does_not_expose_undocumented_schemas(contract, live):
@@ -105,6 +105,21 @@ def test_users_service_contract_is_valid_and_minimal():
     path = CONTRACT_PATH.with_name("users-service.openapi.yaml")
     spec = yaml.safe_load(path.read_text(encoding="utf-8"))
 
-    summary = spec["components"]["schemas"]["UserSummary"]
+    summary = spec["components"]["schemas"]["UserStatus"]
     assert set(summary["required"]) == {"id", "is_active"}
-    assert ("get" in spec["paths"]["/users/{user_id}"])
+    assert "get" in spec["paths"]["/api/v1/internal/users/{user_id}"]
+    assert "post" in spec["paths"]["/api/v1/auth/service-token"]
+    assert "get" in spec["paths"]["/api/v1/privacy/erasures"]
+
+
+def test_remote_client_uses_the_paths_of_the_users_contract():
+    """El cliente real debe llamar exactamente a lo que el contrato dice."""
+    from app.shared import privacy_sync, users_client
+
+    spec = yaml.safe_load(
+        CONTRACT_PATH.with_name("users-service.openapi.yaml").read_text(encoding="utf-8")
+    )
+
+    assert users_client._STATUS_PATH.replace("{user_id}", "{user_id}") in spec["paths"]
+    assert users_client._TOKEN_PATH in spec["paths"]
+    assert privacy_sync._FEED_PATH in spec["paths"]

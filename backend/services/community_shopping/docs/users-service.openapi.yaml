@@ -2,54 +2,138 @@ openapi: 3.1.0
 
 info:
   title: Users service — contrato requerido por Community Shopping
-  version: 0.1.0
+  version: 0.2.0
   description: |
-    Contrato mínimo que el microservicio Users DEBE ofrecer para que
-    Community Shopping funcione (contrato guiado por el consumidor). Describe
-    SOLO lo que este servicio necesita; Users puede exponer mucho más.
+    Lo que Community Shopping necesita del microservicio Users (contrato guiado por
+    el consumidor). Describe SOLO lo que este servicio usa; Users expone mucho más.
+    La implementación está en `backend/services/users`.
 
-    Lo consume `RemoteUsersClient` (`app/shared/users_client.py`), hoy sin
-    implementar. Su operación `is_active_user(user_id)` se define así:
+    ## Dos formas de autenticación, para dos cosas distintas
+
+    1. **Tokens de usuario (JWT RS256).** Users los emite en `POST /api/v1/auth/login`.
+       Community NO llama a Users para validarlos: comprueba la firma con la CLAVE
+       PÚBLICA, `iss = users-service`, `aud` que contenga `community-service`, `exp`, y que
+       `sub` sea un UUID. Nunca debe tener la clave privada.
+    2. **Credenciales de máquina (OAuth2 client credentials).** Para preguntarle a Users
+       cosas SIN actuar en nombre de un usuario. Community canjea `client_id` +
+       `client_secret` por un JWT de vida corta (`POST /api/v1/auth/service-token`) con el
+       scope mínimo y lo envía como `Authorization: Bearer`. Un token de servicio no sirve
+       como token de usuario ni en otros servicios (`aud = users-service`), y viceversa.
+
+    ## `is_active_user(user_id)` (lo que implementa `RemoteUsersClient`)
 
     * `200` -> devuelve el valor de `is_active`.
-    * `404` -> devuelve `false` (el usuario no existe).
-    * Cualquier otro resultado (timeout, 5xx...) NO debe interpretarse como
-      "usuario inexistente"; el manejo de fallos está por definir (ver
-      `CONTRACT.md`, sección de pendientes).
+    * `404` con `{"detail": "USER_NOT_FOUND"}` -> `false` (no existe). Un `404` con otro
+      cuerpo (URL mal configurada, proxy) NO significa "no existe": es un fallo.
+    * `401` -> renovar el token de servicio UNA vez y reintentar.
+    * Timeout, error de red, 5xx u otra respuesta -> `ServiceUnavailableError` -> Community
+      responde `503`. Un fallo NUNCA se interpreta como "usuario inexistente".
 
-    Reglas para Users:
-    * Community Shopping ignora los campos que no figuran aquí; Users puede
-      añadir campos, pero NO quitar ni renombrar los listados ni cambiar su tipo.
-    * `GET /users/{user_id}` debe responder en menos de 2 segundos.
-    * Los ids son UUID y son los mismos que Community Shopping guarda en
-      `created_by` / `user_id`.
+    ## Reglas para Users
+    * Community ignora los campos que no figuran aquí; Users puede añadir campos pero NO
+      quitar ni renombrar los listados ni cambiar su tipo.
+    * `GET /api/v1/internal/users/{user_id}` debe responder en menos de 2 segundos.
+    * El estado del cliente y sus scopes se revalidan en cada llamada: deshabilitar a
+      Community o quitarle un scope surte efecto de inmediato.
+    * Los ids son los mismos UUID que Community guarda en `created_by` / `user_id`.
+    * Community necesita DOS credenciales con scopes distintos (mínimo privilegio):
+      `community-shopping` (`users:read-status`) y `community-privacy`
+      (`erasure:read-feed`).
 
 servers:
-  - url: http://users:8000
-    description: Nombre y puerto provisionales dentro de la red de Docker
+  - url: http://users-service:8000
+    description: Nombre y puerto dentro de la red de Docker (backend/docker-compose.yml)
 
 paths:
-  /users/{user_id}:
+  /api/v1/auth/service-token:
+    post:
+      operationId: service_token
+      summary: Canjear credenciales de máquina por un token de servicio
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type, client_id, client_secret]
+              properties:
+                grant_type: {type: string, const: client_credentials}
+                client_id: {type: string, examples: [community-shopping]}
+                client_secret: {type: string}
+                scope:
+                  type: string
+                  description: Opcional; subconjunto de los scopes concedidos (separados por espacio).
+      responses:
+        "200":
+          description: Token de servicio (vida corta, 10 min por defecto)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ServiceToken"}
+        "400": {description: "INVALID_SCOPE o UNSUPPORTED_GRANT_TYPE"}
+        "401": {description: "INVALID_CLIENT (credenciales inválidas o cliente deshabilitado)"}
+
+  /api/v1/internal/users/{user_id}:
     get:
-      operationId: get_user
-      summary: Obtener un usuario
+      operationId: user_status
+      summary: ¿Existe y está activo este usuario?
+      description: Requiere un token de servicio con el scope `users:read-status`.
       parameters:
         - name: user_id
           in: path
           required: true
           schema: {type: string, format: uuid}
+      security: [{serviceToken: []}]
       responses:
         "200":
           description: El usuario existe
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/UserSummary"}
-        "404":
-          description: El usuario no existe
+              schema: {$ref: "#/components/schemas/UserStatus"}
+        "401": {description: Token de servicio ausente, inválido o cliente deshabilitado}
+        "403": {description: El cliente no tiene el scope users:read-status}
+        "404": {description: 'El usuario no existe (`{"detail": "USER_NOT_FOUND"}`)'}
+
+  /api/v1/privacy/erasures:
+    get:
+      operationId: erasure_feed
+      summary: Usuarios cuyos datos Users ya suprimió (Ley 21.719)
+      description: |
+        Requiere el scope `erasure:read-feed`. Cada microservicio debe borrar o desvincular
+        SUS datos de esos usuarios (lo hace `python -m app.cli privacy-sync`). `since` es
+        inclusivo: el consumidor debe ser idempotente.
+      parameters:
+        - {name: since, in: query, required: false, schema: {type: string, format: date-time}}
+        - {name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 500, default: 100}}
+      security: [{serviceToken: []}]
+      responses:
+        "200":
+          description: Supresiones completadas, ordenadas por `completed_at` ascendente
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/ErasureEvent"}
+        "401": {description: Token ausente o inválido}
+        "403": {description: El cliente no tiene el scope erasure:read-feed}
 
 components:
+  securitySchemes:
+    serviceToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Token obtenido en /api/v1/auth/service-token (`token_use = service`).
+
   schemas:
-    UserSummary:
+    ServiceToken:
+      type: object
+      required: [access_token, token_type, expires_in, scope]
+      properties:
+        access_token: {type: string}
+        token_type: {type: string, const: bearer}
+        expires_in: {type: integer}
+        scope: {type: string}
+    UserStatus:
       type: object
       required: [id, is_active]
       properties:
@@ -57,3 +141,10 @@ components:
         is_active:
           type: boolean
           description: Un usuario inactivo no puede crear pedidos ni participar en ellos.
+    ErasureEvent:
+      type: object
+      required: [request_id, user_id, completed_at]
+      properties:
+        request_id: {type: string, format: uuid}
+        user_id: {type: string, format: uuid}
+        completed_at: {type: string, format: date-time}

@@ -1,0 +1,310 @@
+// Contrato gRPC del microservicio Suppliers (proveedores, catálogo y solicitudes de compra).
+//
+// Convenciones (aplican a TODOS los mensajes):
+//
+//   * Identificadores: UUID como `string` ("3fa85f64-5717-4562-b3fc-2c963f66afa6").
+//   * Dinero y cantidades decimales: `string` decimal ("8000.00", "0.500").
+//     Nunca `float`/`double`: un float pierde precisión. Los precios tienen a lo
+//     sumo 2 decimales; el contenido de una unidad (`unit_content`), a lo sumo 3.
+//     El servidor siempre responde con 2 y 3 decimales fijos, respectivamente.
+//   * Fechas: `google.protobuf.Timestamp` (UTC).
+//   * Campos `optional`: pueden faltar. En las actualizaciones, un campo `optional`
+//     ausente NO se modifica; para BORRAR un valor opcional de texto se envía
+//     cadena vacía.
+//   * Errores: se devuelven como códigos de estado gRPC (no dentro del mensaje):
+//       UNAUTHENTICATED     token ausente, inválido o expirado
+//       PERMISSION_DENIED   el token no tiene el permiso de la operación
+//       NOT_FOUND           el recurso no existe
+//       INVALID_ARGUMENT    datos inválidos o regla de negocio incumplida
+//       FAILED_PRECONDITION choca con el estado actual (proveedor/oferta inactivos,
+//                           transición de estado inválida...)
+//       UNAVAILABLE         falló una integración externa (envío de correo); reintentable
+//       INTERNAL            error interno (sin detalles)
+//   * Autenticación: metadata `authorization: Bearer <jwt>` en cada llamada.
+//   * Paginación: `limit` (0 = 100 por defecto, máximo 500) y `offset`.
+//
+// Generación de código: ver README ("Generar código desde Protocol Buffers").
+
+syntax = "proto3";
+
+package suppliers.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// ============================================================================
+// Proveedores
+// ============================================================================
+
+message Supplier {
+  string id = 1;
+  string name = 2;                       // nombre comercial
+  optional string rut = 3;               // identificador tributario
+  string email = 4;                      // correo de contacto (destino de las solicitudes)
+  optional string phone = 5;
+  optional string address = 6;
+  bool is_active = 7;
+  google.protobuf.Timestamp created_at = 8;
+  google.protobuf.Timestamp updated_at = 9;
+}
+
+message CreateSupplierRequest {
+  string name = 1;
+  string email = 2;
+  optional string rut = 3;
+  optional string phone = 4;
+  optional string address = 5;
+}
+
+message GetSupplierRequest {
+  string id = 1;
+}
+
+message ListSuppliersRequest {
+  bool include_inactive = 1;             // por defecto solo los activos
+  int32 limit = 2;
+  int32 offset = 3;
+}
+
+message ListSuppliersResponse {
+  repeated Supplier suppliers = 1;
+}
+
+message UpdateSupplierRequest {
+  string id = 1;
+  optional string name = 2;
+  optional string email = 3;
+  optional string rut = 4;               // "" borra el valor
+  optional string phone = 5;             // "" borra el valor
+  optional string address = 6;           // "" borra el valor
+  optional bool is_active = 7;
+}
+
+message DeactivateSupplierRequest {
+  string id = 1;
+}
+
+service SupplierService {
+  rpc CreateSupplier(CreateSupplierRequest) returns (Supplier);
+  rpc GetSupplier(GetSupplierRequest) returns (Supplier);
+  rpc ListSuppliers(ListSuppliersRequest) returns (ListSuppliersResponse);
+  rpc UpdateSupplier(UpdateSupplierRequest) returns (Supplier);
+  // Desactiva sin borrar (idempotente).
+  rpc DeactivateSupplier(DeactivateSupplierRequest) returns (Supplier);
+}
+
+// ============================================================================
+// Catálogo: productos y ofertas de lote
+// ============================================================================
+
+// Identifica al proveedor de un producto en el catálogo unificado.
+message SupplierRef {
+  string id = 1;
+  string name = 2;
+  bool is_active = 3;
+}
+
+// Presentación comercial (lote) de un producto, con su propio precio.
+//   quantity      -> unidades que contiene el lote          (10 bolsas)
+//   unit_content  -> contenido de cada unidad               (1 kg)
+//   total_price   -> precio de TODO el lote                 ("8000.00")
+message LotOffer {
+  string id = 1;
+  string product_id = 2;
+  int32 quantity = 3;
+  string unit_of_measure = 4;            // bolsa, botella, caja...
+  optional string unit_content = 5;      // decimal: "1.000"
+  optional string content_unit = 6;      // kg, g, L, ml...
+  string total_price = 7;                // decimal: "8000.00"
+  string currency = 8;                   // ISO 4217, "CLP" por defecto
+  bool is_active = 9;
+  google.protobuf.Timestamp created_at = 10;
+  google.protobuf.Timestamp updated_at = 11;
+}
+
+message CatalogProduct {
+  string id = 1;
+  SupplierRef supplier = 2;
+  string name = 3;
+  optional string description = 4;
+  optional string category = 5;
+  optional string brand = 6;
+  bool is_active = 7;
+  repeated LotOffer offers = 8;
+  google.protobuf.Timestamp created_at = 9;
+  google.protobuf.Timestamp updated_at = 10;
+}
+
+message CreateProductRequest {
+  string supplier_id = 1;
+  string name = 2;
+  optional string description = 3;
+  optional string category = 4;
+  optional string brand = 5;
+}
+
+// El proveedor de un producto no se puede cambiar. Para desactivar un producto
+// se envía `is_active = false`.
+message UpdateProductRequest {
+  string id = 1;
+  optional string name = 2;
+  optional string description = 3;      // "" borra el valor
+  optional string category = 4;         // "" borra el valor
+  optional string brand = 5;            // "" borra el valor
+  optional bool is_active = 6;
+}
+
+message GetProductRequest {
+  string id = 1;
+  // false (por defecto): solo lo comprable; un producto inactivo -> NOT_FOUND y
+  // solo se listan las ofertas activas.
+  bool include_inactive = 2;
+}
+
+message ListCatalogRequest {
+  optional string supplier_id = 1;
+  optional string category = 2;          // coincidencia exacta, sin distinguir mayúsculas
+  optional string name = 3;              // "contiene", sin distinguir mayúsculas
+  // false (por defecto): solo productos activos, de proveedores activos, con al
+  // menos una oferta activa (y solo sus ofertas activas).
+  bool include_inactive = 4;
+  int32 limit = 5;
+  int32 offset = 6;
+}
+
+message ListCatalogResponse {
+  repeated CatalogProduct products = 1;
+}
+
+message CreateLotOfferRequest {
+  string product_id = 1;
+  int32 quantity = 2;                    // > 0
+  string unit_of_measure = 3;
+  optional string unit_content = 4;      // decimal > 0; va junto a content_unit
+  optional string content_unit = 5;
+  string total_price = 6;                // decimal >= 0, máx. 2 decimales
+  optional string currency = 7;          // "CLP" si se omite
+}
+
+message UpdateLotOfferRequest {
+  string id = 1;
+  optional int32 quantity = 2;
+  optional string unit_of_measure = 3;
+  optional string unit_content = 4;      // "" borra el valor (junto con content_unit)
+  optional string content_unit = 5;      // "" borra el valor (junto con unit_content)
+  optional string total_price = 6;
+  optional string currency = 7;
+  optional bool is_active = 8;
+}
+
+message DeactivateLotOfferRequest {
+  string id = 1;
+}
+
+service CatalogService {
+  rpc CreateProduct(CreateProductRequest) returns (CatalogProduct);
+  rpc UpdateProduct(UpdateProductRequest) returns (CatalogProduct);
+  rpc GetProduct(GetProductRequest) returns (CatalogProduct);
+  rpc ListCatalog(ListCatalogRequest) returns (ListCatalogResponse);
+  rpc CreateLotOffer(CreateLotOfferRequest) returns (LotOffer);
+  rpc UpdateLotOffer(UpdateLotOfferRequest) returns (LotOffer);
+  // Desactiva sin borrar (idempotente).
+  rpc DeactivateLotOffer(DeactivateLotOfferRequest) returns (LotOffer);
+}
+
+// ============================================================================
+// Solicitudes de compra
+// ============================================================================
+
+enum PurchaseRequestStatus {
+  PURCHASE_REQUEST_STATUS_UNSPECIFIED = 0;
+  PURCHASE_REQUEST_STATUS_DRAFT = 1;         // creada
+  PURCHASE_REQUEST_STATUS_PENDING_SEND = 2;  // lista para enviarse
+  PURCHASE_REQUEST_STATUS_SENT = 3;          // el correo salió (NO implica que el proveedor acepte)
+  PURCHASE_REQUEST_STATUS_CONFIRMED = 4;     // el proveedor confirmó
+  PURCHASE_REQUEST_STATUS_REJECTED = 5;      // el proveedor rechazó
+  PURCHASE_REQUEST_STATUS_CANCELLED = 6;
+  PURCHASE_REQUEST_STATUS_FAILED = 7;        // falló el envío; reintentable
+}
+
+// Línea de una solicitud, con los datos comerciales congelados (snapshot).
+message PurchaseRequestItem {
+  string id = 1;
+  string lot_offer_id = 2;               // oferta original
+  string product_name = 3;
+  int32 lot_quantity = 4;                // unidades por lote
+  string unit_of_measure = 5;
+  optional string unit_content = 6;      // decimal
+  optional string content_unit = 7;
+  int32 number_of_lots = 8;              // lotes solicitados
+  string unit_price = 9;                 // decimal: precio de UN lote al crear la solicitud
+  string subtotal = 10;                  // decimal: number_of_lots * unit_price
+}
+
+message PurchaseRequest {
+  string id = 1;
+  string supplier_id = 2;
+  optional string source_order_id = 3;   // pedido de origen en otro microservicio
+  string delivery_address = 4;
+  string contact_email = 5;
+  PurchaseRequestStatus status = 6;
+  string total_price = 7;                // decimal: SUM(subtotal), calculado por el servidor
+  string currency = 8;
+  repeated PurchaseRequestItem items = 9;
+  google.protobuf.Timestamp sent_at = 10;   // presente solo si el correo ya salió
+  optional string last_error = 11;       // motivo del último envío fallido
+  google.protobuf.Timestamp created_at = 12;
+  google.protobuf.Timestamp updated_at = 13;
+}
+
+// Solo oferta y lotes: NO hay campo de precio. El servidor lee el precio de la
+// oferta almacenada.
+message PurchaseItemInput {
+  string lot_offer_id = 1;
+  int32 number_of_lots = 2;              // > 0
+}
+
+// Una solicitud va a UN proveedor; para varios proveedores se crean solicitudes
+// independientes. Nace en estado DRAFT.
+message CreatePurchaseRequestRequest {
+  string supplier_id = 1;
+  optional string source_order_id = 2;
+  string delivery_address = 3;
+  string contact_email = 4;
+  repeated PurchaseItemInput items = 5;
+}
+
+message GetPurchaseRequestRequest {
+  string id = 1;
+}
+
+message ListPurchaseRequestsRequest {
+  optional string supplier_id = 1;
+  optional PurchaseRequestStatus status = 2;
+  optional string source_order_id = 3;
+  int32 limit = 4;
+  int32 offset = 5;
+}
+
+message ListPurchaseRequestsResponse {
+  repeated PurchaseRequest purchase_requests = 1;
+}
+
+// Envía el correo al proveedor. Idempotente: si ya está SENT no se reenvía.
+// Si falla responde UNAVAILABLE y la solicitud queda FAILED (reintentable).
+message SendPurchaseRequestRequest {
+  string id = 1;
+}
+
+// SENT y FAILED no se pueden fijar con esta operación: los establece el envío.
+message UpdatePurchaseStatusRequest {
+  string id = 1;
+  PurchaseRequestStatus status = 2;
+}
+
+service PurchaseService {
+  rpc CreatePurchaseRequest(CreatePurchaseRequestRequest) returns (PurchaseRequest);
+  rpc GetPurchaseRequest(GetPurchaseRequestRequest) returns (PurchaseRequest);
+  rpc ListPurchaseRequests(ListPurchaseRequestsRequest) returns (ListPurchaseRequestsResponse);
+  rpc SendPurchaseRequest(SendPurchaseRequestRequest) returns (PurchaseRequest);
+  rpc UpdatePurchaseStatus(UpdatePurchaseStatusRequest) returns (PurchaseRequest);
+}
