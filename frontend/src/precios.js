@@ -45,21 +45,3 @@ export function formatContenido(cantidad, unidad) {
   if (cantidad >= 1000) return `${formatNumber(cantidad / 1000)} ${grande}`;
   return `${formatNumber(cantidad)} ${chica}`;
 }
-
-// Unidades extra apartadas de quien ya pagó, mientras su apartado sigue vigente.
-export function extraVigente(participante) {
-  if (!participante?.pending_items?.length) return false;
-  return !participante.reserved_until || new Date(participante.reserved_until).getTime() > Date.now();
-}
-
-// Lo que falta pagar ahora (pesos): total propio + extra apartado - lo ya pagado.
-// Lo calcula igual el backend al iniciar el pago; aquí solo se muestra.
-export function porPagar(participante) {
-  if (!participante || participante.amount_due == null) return 0;
-  const extra = extraVigente(participante) ? participante.pending_amount || 0 : 0;
-  return Math.max(participante.amount_due + extra - (participante.amount_paid || 0), 0);
-}
-
-// Hora (HH:MM) hasta la que están apartadas las unidades.
-export const horaLimite = (iso) =>
-  iso ? new Date(iso).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' }) : '';

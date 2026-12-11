@@ -1,101 +1,225 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Search, MapPin, Plus, ShoppingBag } from 'lucide-react';
-import { apiGet } from '../api';
+import { useEffect, useState } from 'react';
+import { MapPin, ShoppingBag, KeyRound, QrCode, Lock, Camera, X, CheckCircle2 } from 'lucide-react';
+import { apiGet, apiPost } from '../api';
+import { getCurrentUserId } from '../sesion';
 
-<<<<<<< HEAD
-const FILTROS = ['Cerca de ti', 'Alimentación', 'Hogar'];
 const IMAGEN_COMUNIDAD = 'https://upload.wikimedia.org/wikipedia/commons/3/3e/Edificio_Pedro_de_Valdivia%2C_Concepci%C3%B3n.jpg?utm_source=es.wikipedia.org&utm_campaign=index&utm_content=original';
-=======
-const COMUNIDADES_INICIALES = [
-  {
-    id: 'chiguayante',
-    nombre: 'Comunidad Chiguayante',
-    categoria: 'Alimentación',
-    descripcion:
-      'Juntamos pedidos comunitarios para comprar abarrotes al por mayor y reducir el precio por unidad.',
-    imagen: 'https://www.carriagada.cl/condominio-nuevo-chiguayante/img_1906/',
-  },
-  {
-    id: 'penco',
-    nombre: 'Comunidad Penco',
-    categoria: 'Hogar',
-    descripcion:
-      'Juntamos pedidos comunitarios para comprar abarrotes al por mayor y reducir el precio por unidad.',
-    imagen: 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTcnY8HdiDP5k-e_-mYXgGNw1NkbM46qeZqHebjMoRmTw9kK-t1RMi4gJE&s=10',
-  },
-];
->>>>>>> Matias
 
-export default function Descubrir({ onVerComunidad, onCrearComunidad }) {
-  const [items, setItems] = useState([]);
-  const [busqueda, setBusqueda] = useState('');
-  const [filtroActivo, setFiltroActivo] = useState('Cerca de ti');
+export default function Descubrir({ onVerComunidad }) {
+  const currentUserId = getCurrentUserId();
+  const [misComunidades, setMisComunidades] = useState([]);
+  const [codigo, setCodigo] = useState('');
   const [loading, setLoading] = useState(true);
+  const [joining, setJoining] = useState(false);
   const [error, setError] = useState('');
+  const [joinError, setJoinError] = useState('');
+  const [escanerAbierto, setEscanerAbierto] = useState(false);
+
+  async function cargarMisComunidades() {
+    setLoading(true);
+    setError('');
+    try {
+      const todas = await apiGet('/communities/');
+      const verificadas = await Promise.all(
+        todas.map(async (c) => {
+          try {
+            const members = await apiGet(`/communities/${c.id}/members`);
+            const esMiembro = members.some((m) => m.user_id === currentUserId && m.status === 'ACTIVE');
+            return esMiembro ? c : null;
+          } catch {
+            return null;
+          }
+        })
+      );
+      setMisComunidades(verificadas.filter(Boolean));
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }
 
   useEffect(() => {
-    apiGet('/communities/').then(setItems).catch((e) => setError(e.message)).finally(() => setLoading(false));
-  }, []);
+    cargarMisComunidades();
+  }, [currentUserId]);
 
-  const comunidadesFiltradas = useMemo(() => items.filter((c) => {
-    const nombre = c.name || '';
-    const descripcion = c.description || '';
-    const ubicacion = c.location || '';
-    const coincideTexto = `${nombre} ${descripcion} ${ubicacion}`.toLowerCase().includes(busqueda.toLowerCase());
-    const categoria = c.category || c.categoria;
-    const coincideCategoria = filtroActivo === 'Cerca de ti' || !categoria || categoria === filtroActivo;
-    return coincideTexto && coincideCategoria;
-  }), [items, busqueda, filtroActivo]);
+  async function unirseConCodigo(codigoIngresado) {
+    const limpio = (codigoIngresado || codigo).trim().toUpperCase();
+    if (!limpio) {
+      setJoinError('Ingresa el código de invitación de tu edificio o conserjería.');
+      return;
+    }
+    setJoining(true);
+    setJoinError('');
+    try {
+      const comunidadUnida = await apiPost('/communities/join', {
+        user_id: currentUserId,
+        invite_code: limpio,
+      });
+      setCodigo('');
+      await cargarMisComunidades();
+      if (comunidadUnida?.id) onVerComunidad(comunidadUnida);
+    } catch (e) {
+      setJoinError(e.message || 'Código de invitación inválido o expirado.');
+    } finally {
+      setJoining(false);
+    }
+  }
 
   return (
     <div className="space-y-8">
-      <div className="bg-white rounded-3xl p-6 md:p-10 border border-stone-200/80 shadow-sm flex flex-col md:flex-row items-center justify-between gap-6">
-        <div className="space-y-3 max-w-2xl text-center md:text-left">
-          <span className="text-xs tracking-wider uppercase font-bold text-[#2D5A43] bg-[#E1EFE6] px-3 py-1 rounded-full inline-block">COMPRA AL POR MAYOR</span>
-          <h1 className="font-serif text-3xl sm:text-4xl lg:text-5xl font-bold leading-tight text-stone-900">Compra al por mayor con tu comunidad.</h1>
-          <p className="text-sm sm:text-base text-stone-600">Junta pedidos con tu comunidad para comprar al por mayor y reducir el precio por unidad.</p>
+      <div className="bg-white rounded-3xl p-6 md:p-8 border border-stone-200/80 shadow-sm space-y-5">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="space-y-2 max-w-2xl">
+            <h1 className="font-serif text-2xl sm:text-3xl font-bold leading-tight text-stone-900">
+              Únete a tu comunidad con código o QR
+            </h1>
+            <p className="text-xs sm:text-sm text-stone-600">
+              Por privacidad de los residentes, las comunidades no aparecen en búsquedas públicas. Ingresa el código de tu edificio o escanea el QR de conserjería.
+            </p>
+          </div>
+          <div className="flex items-center gap-1 text-xs text-stone-500 shrink-0">
+            <MapPin className="w-4 h-4 text-[#535BE0]" />
+            <span>Gran <strong>Concepción</strong></span>
+          </div>
         </div>
-        <button type="button" onClick={onCrearComunidad} className="w-full md:w-auto bg-[#2D5A43] hover:bg-[#234734] text-white text-sm font-semibold px-6 py-3.5 rounded-full flex items-center justify-center gap-2 shadow-sm transition-all whitespace-nowrap cursor-pointer">
-          <Plus className="w-4 h-4" /> Crear una comunidad
-        </button>
+
+        <div className="flex flex-col sm:flex-row gap-3">
+          <div className="relative flex-1">
+            <input
+              type="text"
+              value={codigo}
+              onChange={(e) => setCodigo(e.target.value.toUpperCase())}
+              placeholder="Ingresa código de invitación (ej. CONCE-482)..."
+              className="w-full bg-stone-50 border border-stone-200 rounded-xl py-3 pl-10 pr-4 text-sm font-mono uppercase tracking-wider focus:outline-none focus:ring-2 focus:ring-[#535BE0] focus:bg-white transition-all"
+            />
+            <KeyRound className="w-4 h-4 text-stone-400 absolute left-3.5 top-3.5" />
+          </div>
+
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={joining}
+              onClick={() => unirseConCodigo()}
+              className="flex-1 sm:flex-initial bg-[#535BE0] hover:bg-[#191F8A] disabled:bg-stone-300 text-white text-xs font-semibold px-6 py-3 rounded-full flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              {joining ? 'Validando…' : 'Unirme con código'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setEscanerAbierto(true)}
+              className="bg-[#E1E2FA] hover:bg-[#B8BDD9] text-[#535BE0] text-xs font-bold px-4 py-3 rounded-full flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <QrCode className="w-4 h-4" />
+              <span>Escanear QR</span>
+            </button>
+          </div>
+        </div>
+
+        {joinError && (
+          <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">
+            {joinError}
+          </p>
+        )}
       </div>
 
-      <div className="bg-white rounded-2xl p-4 md:p-6 border border-stone-200/80 shadow-sm space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <label className="text-sm text-stone-700 font-semibold">Encuentra tu comunidad</label>
-          <div className="flex items-center gap-1 text-xs text-stone-500"><MapPin className="w-4 h-4 text-[#2D5A43]"/><span>Mostrando comunidades cerca de <strong>Concepción</strong></span></div>
-        </div>
-        <div className="flex flex-col md:flex-row gap-3">
-          <div className="relative flex-1">
-            <input type="text" value={busqueda} onChange={(e) => setBusqueda(e.target.value)} placeholder="Buscar comunidad o producto..." className="w-full bg-stone-50 border border-stone-200 rounded-xl py-3 pl-4 pr-10 text-sm focus:outline-none focus:ring-2 focus:ring-[#2D5A43] focus:bg-white transition-all"/>
-            <Search className="w-4 h-4 text-stone-400 absolute right-3.5 top-3.5"/>
+      {escanerAbierto && (
+        <div className="fixed inset-0 bg-stone-900/70 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <span className="font-serif font-bold text-lg text-stone-900 flex items-center gap-2">
+                <Camera className="w-5 h-5 text-[#535BE0]" /> Escanear QR de comunidad
+              </span>
+              <button
+                type="button"
+                onClick={() => setEscanerAbierto(false)}
+                className="p-1.5 rounded-full bg-stone-100 text-stone-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="aspect-square bg-stone-900 rounded-2xl flex flex-col items-center justify-center p-6 text-center">
+              <div className="w-44 h-44 border-2 border-[#E1E2FA] rounded-2xl flex items-center justify-center">
+                <QrCode className="w-20 h-20 text-white/30" />
+              </div>
+              <p className="text-[11px] text-stone-300 mt-4">
+                Enfoca el código QR publicado en la conserjería de tu edificio
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setEscanerAbierto(false)}
+              className="w-full border border-stone-200 text-stone-700 text-xs font-semibold py-2.5 rounded-full cursor-pointer"
+            >
+              Cancelar
+            </button>
           </div>
-          <div className="flex gap-2 overflow-x-auto pb-1 md:pb-0">
-            {FILTROS.map((filtro) => <button key={filtro} type="button" onClick={() => setFiltroActivo(filtro)} className={`text-xs px-4 py-2.5 rounded-xl font-medium whitespace-nowrap transition-colors cursor-pointer ${filtroActivo === filtro ? 'bg-[#2D5A43] text-white' : 'bg-stone-50 hover:bg-stone-100 border border-stone-200 text-stone-600'}`}>{filtro}</button>)}
-          </div>
         </div>
-      </div>
+      )}
 
       <div className="space-y-4">
-        <h2 className="font-serif font-bold text-xl text-stone-900">Comunidades disponibles</h2>
-        {loading && <p className="text-sm text-stone-500">Cargando comunidades…</p>}
-        {error && <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">No se pudieron cargar las comunidades: {error}</p>}
-        {!loading && !error && comunidadesFiltradas.length === 0 && <p className="text-sm text-stone-500">No hay comunidades que coincidan con tu búsqueda.</p>}
+        <div className="flex items-center justify-between">
+          <h2 className="font-serif font-bold text-xl text-stone-900">Mis comunidades</h2>
+          <span className="text-xs font-bold text-[#535BE0]">{misComunidades.length} activas</span>
+        </div>
+
+        {loading && <p className="text-sm text-stone-500">Cargando tus comunidades…</p>}
+        {error && (
+          <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">
+            No se pudieron cargar tus comunidades: {error}
+          </p>
+        )}
+        {!loading && !error && misComunidades.length === 0 && (
+          <div className="bg-white rounded-2xl border border-stone-200/80 p-8 text-center space-y-2">
+            <p className="font-serif font-bold text-lg text-stone-800">
+              Aún no perteneces a ninguna comunidad
+            </p>
+            <p className="text-xs text-stone-500 max-w-md mx-auto">
+              Solicita el código o escanea el QR de tu edificio para ver sus compras colectivas activas.
+            </p>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {comunidadesFiltradas.map((comunidad) => (
-            <div key={comunidad.id} className="bg-white rounded-2xl overflow-hidden border border-stone-200/80 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between">
+          {misComunidades.map((comunidad) => (
+            <div
+              key={comunidad.id}
+              className="bg-white rounded-2xl overflow-hidden border border-stone-200/80 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between"
+            >
               <div>
-                <div className="relative h-44 bg-stone-200"><img src={comunidad.image_url || comunidad.imagen || IMAGEN_COMUNIDAD} alt={comunidad.name} className="w-full h-full object-cover" onError={(e) => { e.currentTarget.src = IMAGEN_COMUNIDAD; }}/></div>
-                <div className="p-5 space-y-2"><h3 className="font-serif font-bold text-xl text-stone-900">{comunidad.name}</h3><p className="text-xs text-stone-600 leading-relaxed pt-1">{comunidad.description || 'Juntamos pedidos comunitarios para comprar al por mayor y reducir el precio por unidad.'}</p><p className="text-xs text-stone-500 flex items-center gap-1 pt-1"><MapPin className="w-3.5 h-3.5"/>{comunidad.location || 'Ubicación no especificada'}</p></div>
+                <div className="relative h-44 bg-stone-200">
+                  <img
+                    src={comunidad.image_url || comunidad.imagen || IMAGEN_COMUNIDAD}
+                    alt={comunidad.name}
+                    className="w-full h-full object-cover"
+                    onError={(e) => { e.currentTarget.src = IMAGEN_COMUNIDAD; }}
+                  />
+                </div>
+                <div className="p-5 space-y-2">
+                  <h3 className="font-serif font-bold text-xl text-stone-900">{comunidad.name}</h3>
+                  <p className="text-xs text-stone-600 leading-relaxed pt-1">
+                    {comunidad.description || 'Juntamos pedidos comunitarios para comprar al por mayor y reducir el precio por unidad.'}
+                  </p>
+                  <p className="text-xs text-stone-500 flex items-center gap-1 pt-1">
+                    <MapPin className="w-3.5 h-3.5" />
+                    {comunidad.location || 'Concepción'}
+                  </p>
+                </div>
               </div>
-              <div className="p-5 pt-0"><button type="button" onClick={() => onVerComunidad(comunidad)} className="w-full bg-[#2D5A43] hover:bg-[#234734] text-white text-xs font-semibold py-3 rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"><ShoppingBag className="w-4 h-4"/>Ver comunidad / pedidos</button></div>
+              <div className="p-5 pt-0">
+                <button
+                  type="button"
+                  onClick={() => onVerComunidad(comunidad)}
+                  className="w-full bg-[#535BE0] hover:bg-[#191F8A] text-white text-xs font-semibold py-3 rounded-full flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <ShoppingBag className="w-4 h-4" />
+                  Entrar / Ver compras activas
+                </button>
+              </div>
             </div>
           ))}
-          <div className="bg-[#E1EFE6]/50 rounded-2xl border-2 border-dashed border-[#2D5A43]/30 p-6 flex flex-col items-center justify-center text-center space-y-3 min-h-[250px]">
-            <div className="w-12 h-12 rounded-full bg-white text-[#2D5A43] flex items-center justify-center shadow-sm"><Plus className="w-6 h-6"/></div>
-            <div><h3 className="font-serif font-bold text-lg text-stone-900">¿No encuentras tu comunidad?</h3><p className="text-xs text-stone-600 max-w-xs mx-auto mt-1">Crea un nuevo grupo para coordinar compras con tus vecinos de edificio o barrio.</p></div>
-            <button type="button" onClick={onCrearComunidad} className="text-xs bg-white border border-stone-200 hover:border-[#2D5A43] text-[#2D5A43] font-bold px-4 py-2.5 rounded-xl shadow-sm transition-all cursor-pointer">+ Crear nueva comunidad</button>
-          </div>
         </div>
       </div>
     </div>
