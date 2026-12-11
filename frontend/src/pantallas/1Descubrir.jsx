@@ -2,8 +2,29 @@ import { useEffect, useMemo, useState } from 'react';
 import { Search, MapPin, Plus, ShoppingBag } from 'lucide-react';
 import { apiGet } from '../api';
 
+<<<<<<< HEAD
 const FILTROS = ['Cerca de ti', 'Alimentación', 'Hogar'];
 const IMAGEN_COMUNIDAD = 'https://upload.wikimedia.org/wikipedia/commons/3/3e/Edificio_Pedro_de_Valdivia%2C_Concepci%C3%B3n.jpg?utm_source=es.wikipedia.org&utm_campaign=index&utm_content=original';
+=======
+const COMUNIDADES_INICIALES = [
+  {
+    id: 'chiguayante',
+    nombre: 'Comunidad Chiguayante',
+    categoria: 'Alimentación',
+    descripcion:
+      'Juntamos pedidos comunitarios para comprar abarrotes al por mayor y reducir el precio por unidad.',
+    imagen: 'https://www.carriagada.cl/condominio-nuevo-chiguayante/img_1906/',
+  },
+  {
+    id: 'penco',
+    nombre: 'Comunidad Penco',
+    categoria: 'Hogar',
+    descripcion:
+      'Juntamos pedidos comunitarios para comprar abarrotes al por mayor y reducir el precio por unidad.',
+    imagen: 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTcnY8HdiDP5k-e_-mYXgGNw1NkbM46qeZqHebjMoRmTw9kK-t1RMi4gJE&s=10',
+  },
+];
+>>>>>>> Matias
 
 export default function Descubrir({ onVerComunidad, onCrearComunidad }) {
   const [items, setItems] = useState([]);
