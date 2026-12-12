@@ -1,56 +1,37 @@
+# Entorno completo de desarrollo: frontend + API Gateway + Users + Community + Suppliers + Payments.
+#
+# Primera vez (genera .env y ./backend/secrets; ver README):
+#   cd backend && cp .env.example .env && ./scripts/bootstrap.sh && cd ..
+# Luego, desde esta carpeta:
+#   docker compose up --build
+#
+#   Frontend  -> http://localhost:5173
+#   Gateway   -> http://localhost:8000   (único puerto público del backend; Swagger en /docs)
+#   Mailpit   -> http://localhost:8025   (correos a proveedores, solo en localhost)
+#
+# Los servicios del backend se definen UNA sola vez en backend/docker-compose.yml y se incluyen aquí.
+# El nombre del proyecto es el mismo en ambos archivos (`comunida`) para que `bootstrap.sh`
+# (que corre `docker compose` dentro de ./backend) y este archivo compartan volúmenes y BD.
+name: comunida
+
+include:
+  - path: backend/docker-compose.yml        # lee backend/.env y backend/secrets
+
 services:
-  db:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_USER: community
-      POSTGRES_PASSWORD: community
-      POSTGRES_DB: community_shopping
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    networks: [backend]
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U community -d community_shopping"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  api:
-    build: ./backend/services/community_shopping
-    environment:
-      DATABASE_URL: postgresql+psycopg://community:community@db:5432/community_shopping
-      SEED_COMMUNITIES: "true"
-      SEED_CATALOG: "true"
-      DEMO_USERS: "true"
-      DEMO_ADMIN_USER_ID: 00000000-0000-4000-8000-000000000001
-      DEMO_MEMBER_USER_ID: 00000000-0000-4000-8000-000000000002
-      RESERVATION_MINUTES: "10"
-      PAYMENT_HOLD_MINUTES: "10"
-      PUBLIC_API_URL: http://localhost:8000
-      FRONTEND_URL: http://localhost:5173
-    depends_on:
-      db:
-        condition: service_healthy
-    ports:
-      - "8000:8000"
-    networks: [backend]
-
   frontend:
     build: ./frontend
+    restart: unless-stopped
     environment:
-      VITE_API_BASE_URL: http://localhost:8000/api/v1
-      VITE_DEMO_USER_ID: 00000000-0000-4000-8000-000000000001
+      # API Gateway: único punto de entrada. Lo llama el NAVEGADOR, por eso es localhost:8000.
+      VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000/api/v1}
       CHOKIDAR_USEPOLLING: "true"
     ports:
       - "5173:5173"
     volumes:
       - ./frontend:/app
       - frontend_node_modules:/app/node_modules
-    depends_on: [api]
-
-networks:
-  backend:
-    driver: bridge
+    depends_on:
+      gateway: {condition: service_healthy}
 
 volumes:
-  postgres_data:
   frontend_node_modules:

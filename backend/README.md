@@ -4,18 +4,13 @@ Backend dividido en microservicios detrás de **un único API Gateway**. Cada se
 base de datos** y nadie accede a la de otro: se hablan solo por HTTP/gRPC y los ids entre servicios son
 referencias lógicas (UUID), sin claves foráneas compartidas.
 
-> **¿Va a *usar* el backend (frontend, integraciones)?** No necesita conocer los microservicios: lea
-> [`services/gateway/docs/GUIA.md`](services/gateway/docs/GUIA.md) (conceptos y recorrido completo con
-> ejemplos) y consulte [`services/gateway/docs/openapi.yaml`](services/gateway/docs/openapi.yaml) (referencia
-> OpenAPI 3.1 de cada endpoint). El resto de este documento es para quien **opera o desarrolla** el backend.
-
-| Servicio | Carpeta | Responsabilidad |
-|---|---|---|
-| **API Gateway** | [`services/gateway`](services/gateway) | Única entrada pública. Valida el JWT, enruta, compone respuestas y protege la administración de Suppliers |
-| **Users** | [`services/users`](services/users) | Identidad: registro, login, JWT (RS256), datos personales, roles globales y supresión de datos (Ley 21.719) |
-| **Community Shopping** | [`services/community_shopping`](services/community_shopping) | Comunidades y pedidos colectivos; fachada de solo lectura del catálogo y solicitudes de compra de un pedido |
-| **Suppliers** | [`services/suppliers`](services/suppliers) | Proveedores mayoristas, catálogo con lotes y precios, solicitudes de compra (correo al proveedor) |
-| **Payments** | [`services/payments`](services/payments) | Pagos con Webpay Plus (Transbank, pago inmediato) y su historial; pide a Community el monto y le informa el resultado |
+| Servicio                     | Carpeta                                                       | Responsabilidad                                                                                                       |
+| ---------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| **API Gateway**        | [`services/gateway`](services/gateway)                       | Única entrada pública. Valida el JWT, enruta, compone respuestas y protege la administración de Suppliers          |
+| **Users**              | [`services/users`](services/users)                           | Identidad: registro, login, JWT (RS256), datos personales, roles globales y supresión de datos (Ley 21.719)          |
+| **Community Shopping** | [`services/community_shopping`](services/community_shopping) | Comunidades y pedidos colectivos; fachada de solo lectura del catálogo y solicitudes de compra de un pedido          |
+| **Suppliers**          | [`services/suppliers`](services/suppliers)                   | Proveedores mayoristas, catálogo con lotes y precios, solicitudes de compra (correo al proveedor)                    |
+| **Payments**           | [`services/payments`](services/payments)                     | Pagos con Webpay Plus (Transbank, pago inmediato) y su historial; pide a Community el monto y le informa el resultado |
 
 ## Arquitectura
 
@@ -39,18 +34,18 @@ Solo el gateway publica un puerto. Users, Community y Suppliers viven en una red
 
 ### Qué hace el gateway (y qué no)
 
-| Ruta pública | Destino | Acceso |
-|---|---|---|
-| `POST /api/v1/auth/{register,login,forgot-password,reset-password,request-verify-token,verify}` | Users | público |
-| `/api/v1/auth/logout`, `/users/**`, `/roles/**`, `/privacy/**` | Users | JWT |
-| `/api/v1/users/{id}/communities` | Community | JWT |
-| `/api/v1/communities/**`, `/orders/**` (incluye `purchase-requests`) | Community | JWT |
-| `/api/v1/catalog/**` | Community (fachada de Suppliers) | JWT |
-| `POST /api/v1/payments` | Payments (inicia el pago de **mi** participación; paga el usuario del token) | JWT |
-| `GET\|POST /api/v1/payments/return` | Payments (adonde Transbank devuelve al navegador; redirige al frontend) | público (sin token) |
-| `/api/v1/admin/{suppliers,catalog,products,offers,purchase-requests}/**` | Suppliers (`/api/v1/...`) | JWT + superusuario |
-| `GET /api/v1/me/overview` | Users + Community, compuesto | JWT |
-| `GET /health` · `GET /health/ready` | propio / estado de los 4 servicios | público |
+| Ruta pública                                                                                     | Destino                                                                             | Acceso               |
+| ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | -------------------- |
+| `POST /api/v1/auth/{register,login,forgot-password,reset-password,request-verify-token,verify}` | Users                                                                               | público             |
+| `/api/v1/auth/logout`, `/users/**`, `/roles/**`, `/privacy/**`                            | Users                                                                               | JWT                  |
+| `/api/v1/users/{id}/communities`                                                                | Community                                                                           | JWT                  |
+| `/api/v1/communities/**`, `/orders/**` (incluye `purchase-requests`)                        | Community                                                                           | JWT                  |
+| `/api/v1/catalog/**`                                                                            | Community (fachada de Suppliers)                                                    | JWT                  |
+| `POST /api/v1/payments`                                                                         | Payments (inicia el pago de **mi** participación; paga el usuario del token) | JWT                  |
+| `GET\|POST /api/v1/payments/return`                                                              | Payments (adonde Transbank devuelve al navegador; redirige al frontend)             | público (sin token) |
+| `/api/v1/admin/{suppliers,catalog,products,offers,purchase-requests}/**`                        | Suppliers (`/api/v1/...`)                                                         | JWT + superusuario   |
+| `GET /api/v1/me/overview`                                                                       | Users + Community, compuesto                                                        | JWT                  |
+| `GET /health` · `GET /health/ready`                                                          | propio / estado de los 4 servicios                                                  | público             |
 
 * **No se exponen** `/auth/service-token` ni `/internal/**` (credenciales y rutas de máquina, incluida la API interna de pedidos que usa Payments): responden 404. De `/payments` solo salen las dos rutas de la tabla.
 * **El JWT se valida en el gateway** (clave pública, `aud = api-gateway`) **y de nuevo en cada servicio** (su propia `aud`): defensa en profundidad. El token del usuario se reenvía tal cual a Users y Community.
@@ -74,13 +69,13 @@ Las unidades se reservan al unirse (`RESERVATION_MINUTES`, 0 = sin vencimiento) 
 4. **Payments ↔ Community (REST interno).** Payments no conoce la base de pedidos. Al iniciar un pago llama a `POST /internal/v1/orders/{id}/payments/prepare` (Community valida que la persona sea miembro y participe, aparta sus unidades y devuelve el monto en pesos); al volver de Transbank informa el resultado con `.../payments/settle`. Ambas llevan `X-Internal-Token: $INTERNAL_API_TOKEN` (secreto compartido, generado por `bootstrap.sh`). Si Community cae justo después de cobrar, el pago queda `CAPTURED` con `settled_at = NULL` y se reintenta informar cuando la persona vuelva a pasar por `/payments/return`.
 5. **Supresión de datos (Ley 21.719).** Users publica un *feed*; `community-privacy-sync` lo consume y desvincula al usuario en Community. Suppliers no guarda datos de personas (solo `source_order_id`).
 
-| Credencial | Scope / permisos | Para qué | Quién la tiene |
-|---|---|---|---|
-| `community-shopping` | `users:read-status` | ¿existe/está activo el usuario? | `community-api` |
-| `community-privacy` | `erasure:read-feed` | feed de supresiones | `community-privacy-sync` |
-| `SUPPLIERS_JWT_KEY` (HS256) | `catalog:read`, `purchases:*` | Community → Suppliers | `community-api` |
-| `SUPPLIERS_JWT_KEY` (HS256) | todos (solo admins) | Gateway → Suppliers | `gateway` |
-| `INTERNAL_API_TOKEN` (secreto compartido) | API interna `/internal/v1` de pedidos | Payments → Community | `payments`, `community-api` |
+| Credencial                                  | Scope / permisos                        | Para qué                         | Quién la tiene                 |
+| ------------------------------------------- | --------------------------------------- | --------------------------------- | ------------------------------- |
+| `community-shopping`                      | `users:read-status`                   | ¿existe/está activo el usuario? | `community-api`               |
+| `community-privacy`                       | `erasure:read-feed`                   | feed de supresiones               | `community-privacy-sync`      |
+| `SUPPLIERS_JWT_KEY` (HS256)               | `catalog:read`, `purchases:*`       | Community → Suppliers            | `community-api`               |
+| `SUPPLIERS_JWT_KEY` (HS256)               | todos (solo admins)                     | Gateway → Suppliers              | `gateway`                     |
+| `INTERNAL_API_TOKEN` (secreto compartido) | API interna `/internal/v1` de pedidos | Payments → Community             | `payments`, `community-api` |
 
 > Limitación conocida: con HS256 compartido, quien tenga `SUPPLIERS_JWT_KEY` puede acuñar tokens con cualquier permiso. Para aislar Community del gateway, use una clave por servicio o RS256 (ver `services/suppliers/README.md`).
 
@@ -93,10 +88,10 @@ docker compose up --build
 docker compose exec suppliers python scripts/seed_demo.py   # catálogo de demostración (opcional)
 ```
 
-| URL | Qué |
-|---|---|
+| URL                   | Qué                                                                                                                                                                                                 |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | http://localhost:8000 | **API Gateway** (único acceso del frontend). Su `/docs` en desarrollo solo muestra sus rutas propias; la referencia completa está en [`openapi.yaml`](services/gateway/docs/openapi.yaml) |
-| http://localhost:8025 | Mailpit: correos que «recibe» el proveedor (solo localhost) |
+| http://localhost:8025 | Mailpit: correos que «recibe» el proveedor (solo localhost)                                                                                                                                        |
 
 Primer administrador y oficial de protección de datos: las instrucciones se imprimen al final de `bootstrap.sh`.
 

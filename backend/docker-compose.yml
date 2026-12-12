@@ -17,6 +17,9 @@
 # Secreto compartido de Suppliers: SUPPLIERS_JWT_KEY en .env (lo comparten community, suppliers y gateway).
 # Secreto interno de pagos: INTERNAL_API_TOKEN en .env (lo comparten community y payments).
 
+# Mismo nombre que el compose de la raíz: comparten volúmenes (BD de Users con los clientes de servicio).
+name: comunida
+
 x-users-env: &users-env
   ENVIRONMENT: ${ENVIRONMENT:-development}
   DATABASE_URL: postgresql+asyncpg://users:${USERS_DB_PASSWORD:?defina USERS_DB_PASSWORD en .env}@users-db:5432/users
@@ -71,7 +74,7 @@ services:
       JWT_AUDIENCE: api-gateway
       SUPPLIERS_JWT_KEY: ${SUPPLIERS_JWT_KEY:?ejecute ./scripts/bootstrap.sh (genera SUPPLIERS_JWT_KEY en .env)}
       SUPPLIERS_JWT_AUDIENCE: suppliers
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:3000}
     secrets: [users_jwt_public_key]
     depends_on:
       users-service: {condition: service_started}
@@ -235,7 +238,7 @@ services:
       # Transbank devuelve al navegador a la dirección PÚBLICA: la del GATEWAY, que reenvía
       # /api/v1/payments/return. Debe ser alcanzable desde el navegador de la persona.
       PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8000}
-      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
       # Por defecto, el entorno de integración de Transbank con sus credenciales públicas de prueba.
       TRANSBANK_BASE_URL: ${TRANSBANK_BASE_URL:-https://webpay3gint.transbank.cl}
       TRANSBANK_COMMERCE_CODE: ${TRANSBANK_COMMERCE_CODE:-597055555532}

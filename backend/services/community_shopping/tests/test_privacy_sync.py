@@ -15,7 +15,7 @@ from app.modules.orders.public import ERASED_USER_ID, OrdersPublic
 from app.shared.exceptions import ServiceUnavailableError
 from app.shared.privacy_log import ErasureLog
 from app.shared.privacy_sync import ErasedUser, ErasureFeedClient, sync_once
-from tests.conftest import API
+from tests.conftest import API, future_closing
 
 T0 = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
 
@@ -63,7 +63,7 @@ def world(users_mocked_client, make_user, session_factory):
         post(f"/communities/{community['id']}/members", user_id=str(user), acting_user_id=str(leaver))
 
     def order(title, creator):
-        return post("/orders", community_id=community["id"], created_by=str(creator), title=title, goal_amount="10", unit="KG")
+        return post("/orders", community_id=community["id"], created_by=str(creator), title=title, goal_amount="10", unit="KG", closing_at=future_closing())
 
     open_order, closed_order = order("Abierto", admin), order("Cerrado", leaver)
     for oid, user, qty in ((open_order["id"], leaver, "3"), (open_order["id"], bystander, "2"), (closed_order["id"], leaver, "4")):

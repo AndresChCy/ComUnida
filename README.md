@@ -1,63 +1,69 @@
 # ComUnida — entorno integrado de desarrollo
 
-Este paquete integra el frontend React/Vite con el servicio Community Shopping (FastAPI) y PostgreSQL. Incluye un catálogo de productos con lotes y precios (módulo `catalog`), que más adelante podría pasar a un microservicio propio.
-
 ## Servicios y puertos
 
-| Contenedor | Función | Acceso local |
-|---|---|---|
-| `frontend` | React + Vite | http://localhost:5173 |
-| `api` | FastAPI | http://localhost:8000 · Swagger: `/docs` |
-| `db` | PostgreSQL 16 | Solo red interna Docker |
+`compose.yaml` (raíz) levanta TODO: el frontend más el backend completo (que se define en `backend/docker-compose.yml` y se incluye desde aquí).
+
+| Contenedor                                                              | Función                                         | Acceso local                                                                          |
+| ----------------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| `frontend`                                                            | React + Vite                                     | http://localhost:5173                                                                 |
+| `gateway`                                                             | API Gateway (único puerto público del backend) | http://localhost:8000 · Swagger: `/docs` · Health: `/health`, `/health/ready` |
+| `users-service` · `community-api` · `suppliers` · `payments` | Microservicios, solo red interna                 | no publicados                                                                         |
+| `*-db`                                                                | Una PostgreSQL por servicio                      | solo red interna                                                                      |
+| `mailpit`                                                             | Captura los correos a proveedores                | http://localhost:8025                                                                 |
 
 ## Requisitos
 
-- Docker Desktop o Docker Engine con el plugin `docker compose`.
+- Docker Desktop o Docker Engine con Docker Compose **v2.20 o superior** (necesario para `include`).
+- `openssl` y `bash` para el paso de preparación (en Windows: Git Bash o WSL).
 - No es necesario instalar Node, Python ni PostgreSQL en el equipo anfitrión.
 
 ## Levantar el entorno
 
-Desde la raíz del repositorio (donde está `compose.yaml`):
+**Primera vez** (genera `backend/.env` y `backend/secrets/`, y crea las credenciales de servicio en Users):
+
+```bash
+cd backend
+cp .env.example .env        # ajuste las contraseñas si quiere
+./scripts/bootstrap.sh
+cd ..
+```
+
+**Siempre**, desde la raíz del repositorio (donde está `compose.yaml`):
 
 ```bash
 docker compose up --build
 ```
 
-La API espera a que PostgreSQL esté saludable y ejecuta `alembic upgrade head` antes de iniciar. Las migraciones `0005` y `0006` crean el catálogo de productos y sus lotes, y la `0007` prepara los pagos. El seed crea las comunidades de demostración y, con `SEED_CATALOG=true`, el catálogo inicial.
+Sin el paso de preparación, `docker compose up` falla con «secret file not found» o con «defina ... en .env»: es lo esperado. Opcional, catálogo de demostración de Suppliers: `docker compose exec suppliers python scripts/seed_demo.py`.
 
-Abre: 
+Abre:
 
 - Frontend: http://localhost:5173
-- Swagger: http://localhost:8000/docs
-- Health check: http://localhost:8000/health
+- Gateway (Swagger): http://localhost:8000/docs
+- Estado de los servicios: http://localhost:8000/health/ready
 
-Para revisar los logs: `docker compose logs -f api frontend`. Para detener: `docker compose down`. Para borrar también la base de datos de demostración: `docker compose down -v`.
+Para revisar los logs: `docker compose logs -f gateway frontend`. Para detener: `docker compose down`. Para borrar también las bases de datos: `docker compose down -v` (después hay que volver a ejecutar `bootstrap.sh`, porque las credenciales de servicio viven en la BD de Users).
 
 ## Flujo de prueba sugerido
 
-1. Entra a la aplicación. El frontend usa inicialmente el usuario ADMIN de demostración (`00000000-0000-4000-8000-000000000001`).
-2. Abre una comunidad de demostración y crea un pedido.
-3. Añade uno o más productos del catálogo, mira su información (presentación, peso o volumen por unidad, origen) y elige cuántos lotes comprar. Mientras lo haces se muestra cuánto costará: subtotal, envío estimado (10 % de ejemplo), total y precio por unidad.
-4. Publica el pedido. En la vista del pedido aparecen las metas independientes por producto.
-5. Para probar como miembro, cambia `VITE_DEMO_USER_ID` en `compose.yaml` a `00000000-0000-4000-8000-000000000002` y recrea el contenedor frontend:
+1. Entra a la aplicación e inicia sesión (o crea una cuenta).
+2. Abre una comunidad de la que seas miembro y crea un pedido.
+3. Elige un producto del catálogo (se ven su proveedor y sus lotes con precio), indica la meta del pedido y su unidad (por ejemplo 100 KG).
+4. Publica el pedido. El servidor calcula el precio por unidad (precio del lote + envío estimado) y la vista del pedido muestra la meta y el avance por producto.
+5. Para probar como miembro, crea una segunda cuenta, copia su ID de usuario (menú del avatar, arriba a la derecha) y, con la cuenta administradora, agrégala en la pestaña **Miembros** de la comunidad.
+6. Inicia sesión con la segunda cuenta y participa indicando cantidades para uno o varios productos. La API valida que la suma comprometida por cada producto no supere su meta.
 
-   ```bash
-   docker compose up -d --force-recreate frontend
-   ```
-
-6. Recarga el navegador y participa indicando cantidades para uno o varios productos. La API valida que la suma comprometida por cada `product_id` no supere la meta de ese producto.
-7. Para volver al administrador, restaura el primer UUID y recrea el frontend.
-
-Si modificas `compose.yaml`, código del backend o dependencias del frontend, usa `docker compose up --build` para reconstruir. Si solo modificas código frontend, el volumen de desarrollo lo refleja y Vite debería recargar automáticamente.
+Si modificas `compose.yaml`, `backend/docker-compose.yml`, código del backend o dependencias del frontend, usa `docker compose up --build` para reconstruir. Si solo modificas código frontend, el volumen de desarrollo lo refleja y Vite debería recargar automáticamente.
 
 ## Hacer una compra de prueba (Webpay)
 
 Los pagos usan el entorno de integración de Transbank (Webpay Plus, pago inmediato); no hay que configurar credenciales ni se cobra dinero real.
 
 1. Abre un pedido, elige cuántas unidades quieres y pulsa **Pagar y sumar mi pedido**. Tus unidades quedan apartadas 10 minutos mientras pagas.
-2. En Webpay, para probar: usa la tarjeta `4051 8856 0044 6623`, CVV `123` y cualquier vencimiento futuro. En la página de autenticación pon RUT `11.111.111-1` y clave `123`. 
+2. En Webpay, para probar: usa la tarjeta `4051 8856 0044 6623`, CVV `123` y cualquier vencimiento futuro. En la página de autenticación pon RUT `11.111.111-1` y clave `123`.
 3. Al terminar vuelves al pedido con el resultado del pago (aprobado, rechazado o cancelado).
-4. Si ya pagaste y quieres más unidades, usa **¿Quieres llevar más?**: las unidades extra se apartan y pagas solo la diferencia.
+4. Una participación ya pagada no se puede retirar. (El gateway no expone todavía una operación para sumar unidades a una participación existente.)
 
 Si pagas con la tarjeta rechazada o cancelas, tus unidades siguen apartadas hasta que se cumplan los 10 minutos y puedes volver a intentarlo.
 
@@ -69,14 +75,11 @@ Orders persiste únicamente referencias opacas (`product_id`), meta (`goal_amoun
 
 Los precios del catálogo son de ejemplo, pero el backend sí los usa para calcular el precio por unidad y lo que paga cada persona.
 
-## Usuarios de demostración
+## Usuarios
 
-| Rol | UUID |
-|---|---|
-| ADMIN | `00000000-0000-4000-8000-000000000001` |
-| MEMBER | `00000000-0000-4000-8000-000000000002` |
-
-El microservicio Users aún no está implementado. La integración de demostración reconoce estos usuarios mediante el cliente simulado del backend. El UUID del frontend es solo un selector de identidad de prueba, no autenticación. No desplegar este modo públicamente.
+La identidad ahora sale del login (`POST /auth/login`) y del JWT; el frontend ya no usa `VITE_DEMO_USER_ID`.
+Con el backend real, cree cuentas desde la pantalla «Crear una cuenta». Con el gateway simulado (`npm run mock`)
+existen `ana@example.cl` / `una-clave-larga-123` (administra una comunidad) y `luis@example.cl` / `otra-clave-larga-123`.
 
 ## Pruebas backend
 
@@ -87,7 +90,3 @@ python -m pytest -q
 ```
 
 Las pruebas incluyen el flujo de pedidos con varios IDs de productos inexistentes en Catalog y validación independiente de metas por producto.
-
-## Nota de compatibilidad
-
-Se mantienen `goal_amount`, `unit` y `quantity` como campos agregados/legados para que los pedidos antiguos de un solo producto sigan funcionando. Los pedidos nuevos usan `items` y `item_quantities`.

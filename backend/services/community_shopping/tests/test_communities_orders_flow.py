@@ -5,7 +5,7 @@
 
 import pytest
 
-from tests.conftest import API
+from tests.conftest import API, future_closing
 
 
 @pytest.fixture()
@@ -33,6 +33,7 @@ def test_orders_follow_real_community_membership(api, make_user):
         "title": "Compra de arroz",
         "goal_amount": "10",
         "unit": "KG",
+        "closing_at": future_closing(),
     }
 
     # Quien no es miembro no puede crear pedidos...
@@ -83,6 +84,7 @@ def test_creator_who_is_the_community_admin_can_run_the_whole_flow(api, make_use
             "title": "Pedido",
             "goal_amount": "5",
             "unit": "UNIT",
+            "closing_at": future_closing(),
         },
     )
 
@@ -121,6 +123,7 @@ def test_order_with_multiple_catalog_product_references_and_per_product_limits(
                 {"product_id": str(rice.id), "goal_amount": "10", "unit": "KG"},
                 {"product_id": str(oil.id), "goal_amount": "5", "unit": "L"},
             ],
+            "closing_at": future_closing(),
         },
     )
     assert order_response.status_code == 201, order_response.text

@@ -10,7 +10,7 @@ import pytest
 from app.modules.communities.public import CommunityRole
 from app.modules.orders.pricing import amount_due, best_offer, unit_price
 from app.shared.config import get_settings
-from tests.conftest import API
+from tests.conftest import API, future_closing
 
 TOKEN = "token-interno-de-prueba-0123456789"
 
@@ -84,6 +84,7 @@ def _order(client, scenario, *, goal="100", **overrides):
         "created_by": str(scenario["creator"]),
         "title": "Compra comunitaria",
         "items": [{"product_id": str(scenario["product"].id), "goal_amount": goal, "unit": "KG"}],
+        "closing_at": future_closing(),
     }
     body.update(overrides)
     response = client.post(f"{API}/orders", json=body)
@@ -131,6 +132,7 @@ def test_order_without_chargeable_offer_has_no_price(client, make_user, make_com
     created = client.post(f"{API}/orders", json={
         "community_id": str(community_id), "created_by": str(creator), "title": "USD",
         "items": [{"product_id": str(usd.id), "goal_amount": "10", "unit": "KG"}],
+        "closing_at": future_closing(),
     })
     order = created.json()
     joined = _join(client, order, creator, quantity="1")
@@ -218,6 +220,7 @@ def test_prepare_without_price_is_a_business_error(client, make_user, make_commu
     order = client.post(f"{API}/orders", json={
         "community_id": str(community_id), "created_by": str(creator), "title": "Sin precio",
         "items": [{"product_id": str(product.id), "goal_amount": "10", "unit": "KG"}],
+        "closing_at": future_closing(),
     }).json()
     joined = _join(client, order, creator, quantity="1")
     assert joined.status_code == 201
@@ -296,3 +299,109 @@ def test_expired_reservation_frees_the_units_and_allows_rejoining(client, scenar
     assert _prepare(client, order, scenario["member"], internal).status_code == 409
     # Y quien la perdió puede volver a unirse si queda cupo (aquí no: lo tomó el otro).
     assert _join(client, order, scenario["member"], quantity="1").status_code == 409
+
+
+# ----------------------------------------------- meta prefijada: el lote elegido (lot_offer_id)
+
+@pytest.fixture()
+def two_lots(scenario, fake_suppliers):
+    # Lote A: 10 kg a $8.000 → $880/kg con envío. Lote B: 20 kg a $14.000 → $770/kg (el más barato).
+    product = fake_suppliers.add_product(
+        "Arroz por lotes",
+        offers=((10, "bolsa", "1", "kg", "8000"), (20, "bolsa", "1", "kg", "14000")),
+    )
+    return {**scenario, "product": product, "small": product.offers[0], "big": product.offers[1]}
+
+
+def _order_with_lot(client, scenario, lot, goal):
+    return client.post(f"{API}/orders", json={
+        "community_id": str(scenario["community_id"]),
+        "created_by": str(scenario["creator"]),
+        "title": "Compra comunitaria",
+        "items": [{
+            "product_id": str(scenario["product"].id), "goal_amount": goal, "unit": "KG",
+            "lot_offer_id": str(lot.id),
+        }],
+        "closing_at": future_closing(),
+    })
+
+
+def test_chosen_lot_sets_the_price_even_if_it_is_not_the_cheapest(client, two_lots):
+    response = _order_with_lot(client, two_lots, two_lots["small"], "10")
+
+    assert response.status_code == 201, response.text
+    item = response.json()["items"][0]
+    assert item["lot_offer_id"] == str(two_lots["small"].id)
+    assert item["unit_price"] == 880
+
+
+def test_without_a_chosen_lot_the_cheapest_per_unit_is_used(client, two_lots):
+    response = client.post(f"{API}/orders", json={
+        "community_id": str(two_lots["community_id"]), "created_by": str(two_lots["creator"]),
+        "title": "Sin lote",
+        "items": [{"product_id": str(two_lots["product"].id), "goal_amount": "50", "unit": "KG"}],
+        "closing_at": future_closing(),
+    })
+
+    assert response.status_code == 201, response.text
+    assert response.json()["items"][0]["lot_offer_id"] == str(two_lots["big"].id)
+    assert response.json()["items"][0]["unit_price"] == 770
+
+
+def test_goal_must_match_the_chosen_lot(client, two_lots):
+    response = _order_with_lot(client, two_lots, two_lots["big"], "10")   # el lote B trae 20 kg
+
+    assert response.status_code == 422, response.text
+
+
+def test_unknown_lot_is_not_found(client, two_lots):
+    other = SimpleNamespace(id=uuid4())
+
+    assert _order_with_lot(client, two_lots, other, "10").status_code == 404
+
+
+# ------------------------------------- cierre automático: meta completa y todos pagaron
+
+def _pay(client, order, user, internal):
+    amount = _prepare(client, order, user, internal).json()["amount"]
+    assert _settle(client, order, user, amount, True, internal).status_code == 204
+
+
+def _status(client, order):
+    return client.get(f"{API}/orders/{order['id']}").json()["status"]
+
+
+def test_order_stays_open_until_the_goal_is_complete(client, scenario, internal):
+    order = _order(client, scenario, goal="10")
+    assert _join(client, order, scenario["member"], quantity="4").status_code == 201
+
+    _pay(client, order, scenario["member"], internal)
+
+    assert _status(client, order) == "OPEN"          # pagó todo lo reservado, pero falta meta
+
+
+def test_full_goal_waits_for_everyone_to_pay_then_closes(client, scenario, internal):
+    order = _order(client, scenario, goal="10")
+    assert _join(client, order, scenario["member"], quantity="4").status_code == 201
+    assert _join(client, order, scenario["creator"], quantity="6").status_code == 201
+
+    # Meta llena: nadie más puede sumarse, pero el pedido sigue abierto mientras falten pagos.
+    assert _join(client, order, scenario["outsider"], quantity="1").status_code in (403, 409)
+
+    _pay(client, order, scenario["member"], internal)
+    assert _status(client, order) == "OPEN"
+
+    _pay(client, order, scenario["creator"], internal)
+    assert _status(client, order) == "CLOSED"
+
+
+def test_leaving_before_paying_keeps_the_order_open(client, scenario, internal):
+    order = _order(client, scenario, goal="10")
+    _join(client, order, scenario["member"], quantity="4")
+    _join(client, order, scenario["creator"], quantity="6")
+    _pay(client, order, scenario["member"], internal)
+
+    left = client.delete(f"{API}/orders/{order['id']}/participants/{scenario['creator']}")
+    assert left.status_code in (200, 204), left.text
+
+    assert _status(client, order) == "OPEN"          # la meta ya no está completa

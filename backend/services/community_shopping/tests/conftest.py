@@ -74,6 +74,13 @@ from app.shared.suppliers_client import (  # noqa: E402
 API = "/api/v1"
 
 
+def future_closing(days: float = 3) -> str:
+    """Fecha límite válida para crear un pedido (con zona horaria, futura y dentro de 7 días)."""
+    from datetime import timedelta
+
+    return (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()
+
+
 class FakeUsersClient:
     """Mock en memoria del microservicio Users (que no se implementa aquí)."""
 

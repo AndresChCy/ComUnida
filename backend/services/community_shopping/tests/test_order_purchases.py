@@ -10,7 +10,7 @@ import pytest
 
 from app.modules.communities.public import CommunityRole
 from app.shared.exceptions import ExternalServiceError
-from tests.conftest import API
+from tests.conftest import API, future_closing
 
 
 @pytest.fixture()
@@ -40,6 +40,7 @@ def _order(client, scenario, *products, close=True):
             "created_by": str(scenario["creator"]),
             "title": "Compra comunitaria",
             "items": [{"product_id": str(p.id), "goal_amount": "10", "unit": "KG"} for p in products],
+            "closing_at": future_closing(),
         },
     )
     assert response.status_code == 201, response.text
@@ -188,7 +189,7 @@ def test_orders_without_catalog_products_cannot_request_purchases(client, scenar
     order = client.post(
         f"{API}/orders",
         json={"community_id": str(scenario["community_id"]), "created_by": str(scenario["creator"]),
-              "title": "Legado", "goal_amount": "10", "unit": "KG"},
+              "title": "Legado", "goal_amount": "10", "unit": "KG", "closing_at": future_closing()},
     ).json()
     client.patch(f"{API}/orders/{order['id']}/status", json={"user_id": str(scenario["creator"]), "status": "CLOSED"})
 

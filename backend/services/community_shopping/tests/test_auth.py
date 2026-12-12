@@ -16,7 +16,7 @@ from app.modules.communities.public import CommunityRole
 from app.shared.auth import get_token_validator
 from app.shared.config import Settings
 from app.shared.security import JWTValidator
-from tests.conftest import API, _override_db
+from tests.conftest import API, _override_db, future_closing
 
 
 def _keypair():
@@ -72,7 +72,7 @@ def new_community(api, owner, **extra):
 def new_order(api, owner, community_id):
     response = api.post(
         f"{API}/orders",
-        json={"community_id": community_id, "title": "Arroz", "goal_amount": "10", "unit": "KG"},
+        json={"community_id": community_id, "title": "Arroz", "goal_amount": "10", "unit": "KG", "closing_at": future_closing()},
         headers=bearer(owner),
     )
     assert response.status_code == 201, response.text
@@ -87,7 +87,7 @@ def _endpoints():
         ("GET", f"/communities/{some}", None), ("GET", f"/communities/{some}/members", None),
         ("POST", f"/communities/{some}/members", {"user_id": other}),
         ("GET", f"/users/{other}/communities", None),
-        ("POST", "/orders", {"community_id": some, "title": "t", "goal_amount": "1", "unit": "KG"}),
+        ("POST", "/orders", {"community_id": some, "title": "t", "goal_amount": "1", "unit": "KG", "closing_at": future_closing()}),
         ("GET", f"/orders/{some}", None), ("PATCH", f"/orders/{some}/status", {"status": "CLOSED"}),
         ("GET", f"/communities/{some}/orders", None),
         ("POST", f"/orders/{some}/participants", {"quantity": "1"}),
@@ -270,7 +270,7 @@ def test_demo_mode_keeps_the_legacy_body_identity(client, make_user, make_commun
     community_id = make_community(members=[(user, CommunityRole.MEMBER)])
     response = client.post(
         f"{API}/orders",
-        json={"community_id": str(community_id), "created_by": str(user), "title": "P", "goal_amount": "1", "unit": "KG"},
+        json={"community_id": str(community_id), "created_by": str(user), "title": "P", "goal_amount": "1", "unit": "KG", "closing_at": future_closing()},
     )
     assert response.status_code == 201
 

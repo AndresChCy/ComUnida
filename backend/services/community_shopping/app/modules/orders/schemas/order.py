@@ -22,6 +22,9 @@ class OrderItemCreate(BaseModel):
     product_id: ProductId
     goal_amount: Amount
     unit: UnitOfMeasure
+    # Lote (oferta) de Suppliers que fija la meta: la meta es exactamente el contenido de ese lote.
+    # Opcional por compatibilidad: sin él, se usa la oferta de menor precio por unidad y la meta es libre.
+    lot_offer_id: UUID | None = None
 
 
 class OrderItemResponse(BaseModel):
@@ -47,7 +50,8 @@ class OrderCreate(BaseModel):
     goal_amount: Amount | None = None
     unit: UnitOfMeasure | None = None
     items: list[OrderItemCreate] = Field(default_factory=list, max_length=50)
-    closing_at: AwareDatetime | None = None
+    # Obligatoria: fecha límite para sumarse y pagar (futura y a lo más 7 días adelante; lo valida el servicio).
+    closing_at: AwareDatetime
 
     @model_validator(mode="after")
     def validate_order_items(self):

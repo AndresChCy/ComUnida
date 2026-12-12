@@ -1,7 +1,6 @@
 import { useState } from 'react';
-import { ArrowLeft, Building2, ShieldCheck, QrCode, CheckCircle2, AlertCircle } from 'lucide-react';
+import { ArrowLeft, Building2, ShieldCheck, CheckCircle2, AlertCircle } from 'lucide-react';
 import { apiPost } from '../api';
-import { getCurrentUserId } from '../sesion';
 
 export default function CrearComunidad({ onVolver, onCreada }) {
   const [paso, setPaso] = useState(1);
@@ -45,11 +44,11 @@ export default function CrearComunidad({ onVolver, onCreada }) {
         `Coordinador (${vinculo} - ${unidadResponsable.trim()})`,
       ].filter(Boolean).join(' · ');
 
-      const created = await apiPost('/communities/', {
+      // Quien crea (el usuario del token) queda como administrador de la comunidad.
+      const created = await apiPost('/communities', {
         name: name.trim(),
         location: location.trim(),
         description: descripcionCompleta,
-        created_by: getCurrentUserId(),
       });
       setComunidadCreada(created);
       setPaso(3);
@@ -59,8 +58,6 @@ export default function CrearComunidad({ onVolver, onCreada }) {
       setSaving(false);
     }
   }
-
-  const codigoMostrado = comunidadCreada?.invite_code || comunidadCreada?.id?.slice(0, 8).toUpperCase();
 
   return (
     <div className="max-w-2xl mx-auto space-y-6">
@@ -228,17 +225,15 @@ export default function CrearComunidad({ onVolver, onCreada }) {
         <div className="bg-white p-6 sm:p-8 rounded-2xl border border-stone-200/80 shadow-sm text-center space-y-5">
           <CheckCircle2 className="w-12 h-12 text-[#535BE0] mx-auto" />
           <div className="space-y-1">
-            <h2 className="font-serif text-2xl font-bold text-stone-900">Comunidad privada activada</h2>
-            <p className="text-xs text-stone-600">Comparte este código o QR únicamente con vecinos de tu comunidad.</p>
+            <h2 className="font-serif text-2xl font-bold text-stone-900">Comunidad creada</h2>
+            <p className="text-xs text-stone-600">Quedaste como administrador de {comunidadCreada.name}.</p>
           </div>
-          <div className="bg-[#F7F5F0] border border-stone-200 rounded-2xl p-5 max-w-xs mx-auto space-y-3">
-            <div className="w-32 h-32 bg-white rounded-xl border border-stone-200 mx-auto flex items-center justify-center">
-              <QrCode className="w-20 h-20 text-[#535BE0]" />
-            </div>
-            <div>
-              <span className="text-[10px] uppercase tracking-wider text-stone-400 font-bold block">Código único</span>
-              <span className="font-mono text-xl font-bold text-[#535BE0]">{codigoMostrado}</span>
-            </div>
+          <div className="bg-[#F7F5F0] border border-stone-200 rounded-2xl p-5 max-w-sm mx-auto text-left space-y-2">
+            <span className="text-[10px] uppercase tracking-wider text-stone-400 font-bold block">Cómo sumar a tus vecinos</span>
+            <p className="text-xs text-stone-600 leading-relaxed">
+              Cada vecino crea su cuenta y te comparte su <strong>ID de usuario</strong> (aparece en la pantalla de inicio).
+              Luego lo agregas desde <strong>Invitar vecinos</strong> dentro de la comunidad.
+            </p>
           </div>
           <button
             type="button"

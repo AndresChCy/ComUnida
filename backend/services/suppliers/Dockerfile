@@ -11,6 +11,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY alembic.ini .
 COPY alembic ./alembic
 COPY scripts/generate_proto.py ./scripts/generate_proto.py
+# Catálogo de demostración: `docker compose exec suppliers python scripts/seed_demo.py`
+COPY scripts/seed_demo.py ./scripts/seed_demo.py
 COPY app ./app
 
 # Genera suppliers_pb2*.py desde el .proto en ESTE entorno: así el código

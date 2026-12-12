@@ -12,7 +12,7 @@ from app.modules.orders.services.order_service import OrderService
 from app.shared.database import Base
 from app.shared.suppliers_client import SuppliersClient
 from app.shared.users_client import UsersClient
-from tests.conftest import API
+from tests.conftest import API, future_closing
 
 MODULES_DIR = Path(__file__).resolve().parents[1] / "app" / "modules"
 MODULES = sorted(p.name for p in MODULES_DIR.iterdir() if p.is_dir() and not p.name.startswith("_"))
@@ -97,6 +97,7 @@ def test_orders_calls_communities_through_public_interface(
             "title": "Pedido",
             "goal_amount": "10",
             "unit": "KG",
+            "closing_at": future_closing(),
         },
     )
 
@@ -200,6 +201,7 @@ def test_orders_calls_suppliers_through_the_client_contract(
             "created_by": str(user),
             "title": "Pedido",
             "items": [{"product_id": str(product.id), "goal_amount": "10", "unit": "KG"}],
+            "closing_at": future_closing(),
         },
     )
 

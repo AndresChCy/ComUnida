@@ -180,3 +180,22 @@ docker compose up --build --renew-anon-volumes
 
 Es solo un aviso de Windows sobre los finales de línea; no afecta al código ni a lo que se sube a GitHub.
 </details>
+
+
+## Conexión con el API Gateway (sin datos estáticos)
+
+Todas las pantallas consumen **solo** el API Gateway (`backend/services/gateway`, ver `docs/GUIA.md` y `docs/openapi.yaml`).
+
+- `src/api.js`: cliente único (`VITE_API_BASE_URL`, por defecto `http://localhost:8000/api/v1`), JWT en `Authorization: Bearer`, errores traducidos y manejo de 401.
+- `src/sesion.js`: sesión en `sessionStorage` (el token dura 30 min y no se renueva; al vencer se vuelve al login).
+- Auth → `/auth/register`, `/auth/login` (formulario), `/users/me`. Inicio → `/me/overview`. Comunidades → `/communities`, `/communities/{id}/members`.
+- Pedidos → `/catalog`, `/orders`, `/orders/{id}/participants`, `/orders/{id}/status`. Pagos → `/payments` (Webpay: se envía `token_ws` por POST; al volver el gateway deja `?pago=…&pedido=…`).
+
+### Probar sin backend
+
+```bash
+npm run mock      # mock del gateway en http://localhost:8000 (ana@example.cl / una-clave-larga-123)
+npm run dev
+```
+
+`FRONTEND_URL` (mock) debe coincidir con el origen del frontend para el retorno de Webpay.

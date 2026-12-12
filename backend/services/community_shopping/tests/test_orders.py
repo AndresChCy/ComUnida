@@ -6,7 +6,7 @@ import pytest
 
 from app.modules.communities.public import CommunityRole
 from app.modules.orders.services import order_service
-from tests.conftest import API
+from tests.conftest import API, future_closing
 
 
 def _tomorrow() -> str:
@@ -41,6 +41,7 @@ def _create_order(client, scenario, **overrides):
         "title": "Compra de arroz",
         "goal_amount": "10",
         "unit": "KG",
+        "closing_at": future_closing(),
     }
     body.update(overrides)
 
@@ -387,3 +388,17 @@ def test_only_creator_or_admin_can_change_status(
     fake_communities.add_member(admin, scenario["community_id"], CommunityRole.ADMIN)
 
     assert _set_status(client, order_id, admin, "CLOSED").status_code == 200
+
+
+def test_closing_at_is_required(client, scenario):
+    body = {
+        "community_id": str(scenario["community_id"]), "created_by": str(scenario["creator"]),
+        "title": "Sin fecha", "goal_amount": "10", "unit": "KG",
+    }
+
+    assert client.post(f"{API}/orders", json=body).status_code == 422
+
+
+def test_closing_at_cannot_be_more_than_a_week_ahead(client, scenario):
+    assert _create_order(client, scenario, closing_at=future_closing(days=8)).status_code == 422
+    assert _create_order(client, scenario, closing_at=future_closing(days=6.9)).status_code == 201

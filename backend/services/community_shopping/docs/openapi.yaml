@@ -221,7 +221,7 @@ paths:
         1. `created_by` es un usuario activo en Users, si no 404.
         2. `community_id` existe y está activa, si no 404.
         3. `created_by` es miembro activo de la comunidad, si no 403.
-        4. `closing_at`, si viene, es futura, si no 422 (`ErrorResponse`).
+        4. `closing_at` es obligatoria, futura y a lo más 7 días adelante, si no 422 (`ErrorResponse`).
 
         El pedido nace en estado `OPEN`. El creador NO queda inscrito como
         participante automáticamente.
@@ -744,7 +744,7 @@ components:
     # --- Orders -----------------------------------------------------------------
     OrderCreate:
       type: object
-      required: [community_id, title]
+      required: [community_id, title, closing_at]
       properties:
         community_id: {type: string, format: uuid}
         created_by:
@@ -770,11 +770,11 @@ components:
           description: Referencias opacas a productos del futuro microservicio Catalog.
           items: {$ref: "#/components/schemas/OrderItemCreate"}
         closing_at:
-          type: [string, "null"]
+          type: string
           format: date-time
           description: |
-            Fecha límite de participación. DEBE incluir zona horaria (p. ej.
-            `2026-12-01T18:00:00-03:00`) y ser futura.
+            Fecha límite de participación (OBLIGATORIA). DEBE incluir zona horaria (p. ej.
+            `2026-12-01T18:00:00-03:00`), ser futura y no pasar de 7 días desde ahora.
     OrderItemCreate:
       type: object
       required: [product_id, goal_amount, unit]
@@ -782,6 +782,14 @@ components:
         product_id: {type: string, minLength: 1, maxLength: 100, description: ID opaco; no se valida contra Catalog.}
         goal_amount: {$ref: "#/components/schemas/AmountInput"}
         unit: {$ref: "#/components/schemas/UnitOfMeasure"}
+        lot_offer_id:
+          type: [string, "null"]
+          format: uuid
+          description: |
+            Lote (oferta) de Suppliers que fija la meta. Si se envía, `goal_amount` debe ser exactamente
+            el contenido de ese lote en `unit` (404 si el lote no es del producto; 422 si no coincide la meta
+            o el lote no se puede cobrar en CLP) y el precio por unidad sale de ESE lote. Si se omite, se usa
+            la oferta de menor precio por unidad y la meta es libre.
     OrderItemResponse:
       type: object
       required: [product_id, goal_amount, unit]

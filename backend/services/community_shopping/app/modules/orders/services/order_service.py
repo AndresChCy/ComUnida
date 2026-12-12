@@ -15,7 +15,7 @@ from app.modules.orders.models.order_participant import (
     ParticipantPaymentStatus,
     ParticipantStatus,
 )
-from app.modules.orders.pricing import amount_due, best_offer
+from app.modules.orders.pricing import amount_due, best_offer, lot_content, unit_price
 from app.modules.orders.repositories.order_repository import OrderRepository
 from app.modules.orders.schemas.order import (
     OrderCreate,
@@ -40,6 +40,10 @@ from app.shared.suppliers_client import (
     SuppliersClient,
 )
 from app.shared.users_client import UsersClient
+
+
+# Un pedido no puede quedar abierto más de una semana: la fecha límite es obligatoria y tiene este tope.
+MAX_CLOSING_DAYS = 7
 
 
 def _now() -> datetime:
@@ -98,8 +102,13 @@ class OrderService:
                 "Only members of the community can create orders in it"
             )
 
-        if data.closing_at is not None and data.closing_at <= _now():
+        if data.closing_at <= _now():
             raise BusinessRuleViolation("closing_at must be in the future")
+
+        if data.closing_at > _now() + timedelta(days=MAX_CLOSING_DAYS):
+            raise BusinessRuleViolation(
+                f"closing_at cannot be more than {MAX_CLOSING_DAYS} days from now"
+            )
 
         # Referencias lógicas al catálogo de Suppliers (consulta remota: va al final).
         items = self._resolve_items(data.items)
@@ -359,9 +368,58 @@ class OrderService:
                 participant.payment_status = ParticipantPaymentStatus.CAPTURED
                 participant.reserved_until = None
 
-            return self._repository.update_participant(participant)
+            participant = self._repository.update_participant(participant)
+
+            # Si este pago completa la meta y ya nadie debe nada, el pedido se cierra solo.
+            self._close_if_fully_paid(order)
+
+            return participant
 
         return participant
+
+    def _close_if_fully_paid(self, order: Order) -> bool:
+        """Cierra el pedido (OPEN → CLOSED) cuando la meta está completa y todos pagaron.
+
+        Mientras falte una sola unidad por reunir o una sola persona por pagar, el pedido sigue
+        OPEN: nadie nuevo puede sumarse cuando la meta está llena, pero tampoco se da por cerrado
+        hasta que quienes reservaron hayan pagado. Se llama con el pedido bloqueado.
+        """
+        if order.status != OrderStatus.OPEN:
+            return False
+
+        now = _now()
+        holders = [
+            p for p in self._repository.list_participants(order.id) if self._holds_units(p, now)
+        ]
+
+        if not holders:
+            return False
+
+        # Con una reserva pendiente o un pago sin capturar todavía falta dinero por recibir.
+        if any(p.payment_status != ParticipantPaymentStatus.CAPTURED for p in holders):
+            return False
+
+        if order.items:
+            for item in order.items:
+                committed = sum(
+                    (
+                        Decimal(str(line["quantity"]))
+                        for p in holders
+                        for line in (p.item_quantities or [])
+                        if line["product_id"] == item["product_id"]
+                    ),
+                    Decimal(0),
+                )
+
+                if committed != Decimal(str(item["goal_amount"])):
+                    return False
+        elif sum((Decimal(str(p.quantity)) for p in holders), Decimal(0)) != order.goal_amount:
+            return False
+
+        order.status = OrderStatus.CLOSED
+        self._repository.save(order)
+
+        return True
 
     def list_participants(self, order_id: UUID) -> list[OrderParticipant]:
         order = self.get_order(order_id)
@@ -508,16 +566,53 @@ class OrderService:
                 # Instantánea del precio por unidad (con envío): si Suppliers cambia sus
                 # precios después, los pedidos ya creados no se alteran. Sin oferta cobrable
                 # en CLP la línea queda sin precio y el pedido no se puede pagar.
-                chosen = best_offer(product.offers, item.unit.value, self._shipping_rate_bps)
+                chosen = (
+                    self._chosen_offer(product, item)
+                    if item.lot_offer_id is not None
+                    else best_offer(product.offers, item.unit.value, self._shipping_rate_bps)
+                )
 
                 if chosen is not None:
-                    offer, unit_price = chosen
+                    offer, price = chosen
                     entry["lot_offer_id"] = str(offer.id)
-                    entry["unit_price"] = unit_price
+                    entry["unit_price"] = price
+                else:
+                    entry["lot_offer_id"] = None
+            else:
+                # Sin validar contra Suppliers no se puede dar fe del lote: no se guarda.
+                entry["lot_offer_id"] = None
 
             resolved.append(entry)
 
         return resolved
+
+    def _chosen_offer(self, product: CatalogProduct, item: OrderItemCreate) -> tuple:
+        """El lote que la persona eligió como meta, con su precio por unidad.
+
+        La meta es prefijada: debe ser exactamente lo que trae ese lote (en la unidad del pedido)
+        y el lote debe poder cobrarse en CLP.
+        """
+        offer = next((o for o in product.offers if o.id == item.lot_offer_id), None)
+
+        if offer is None:
+            raise NotFoundError(
+                f"Lot offer {item.lot_offer_id} not found for product {item.product_id}"
+            )
+
+        price = unit_price(offer, item.unit.value, self._shipping_rate_bps)
+
+        if price is None:
+            raise BusinessRuleViolation(
+                "The chosen lot cannot be charged: it needs a CLP price and a content "
+                "compatible with the order unit"
+            )
+
+        if lot_content(offer, item.unit.value) != item.goal_amount:
+            raise BusinessRuleViolation(
+                "goal_amount must match the content of the chosen lot"
+            )
+
+        return offer, price
 
     def _catalog_product(self, product_id: str) -> CatalogProduct:
         try:

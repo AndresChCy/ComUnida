@@ -11,7 +11,7 @@ import pytest
 from app.modules.communities.public import CommunityRole
 from app.shared.config import get_settings
 from app.shared.exceptions import ExternalServiceError
-from tests.conftest import API
+from tests.conftest import API, future_closing
 
 
 @pytest.fixture()
@@ -30,6 +30,7 @@ def _create(client, scenario, *product_ids, goal="10", unit="KG", **overrides):
         "created_by": str(scenario["creator"]),
         "title": "Compra comunitaria",
         "items": [{"product_id": str(pid), "goal_amount": goal, "unit": unit} for pid in product_ids],
+        "closing_at": future_closing(),
     }
     body.update(overrides)
 
@@ -118,6 +119,7 @@ def test_legacy_single_goal_orders_never_call_suppliers(client, scenario, fake_s
             "title": "Compra de arroz",
             "goal_amount": "10",
             "unit": "KG",
+            "closing_at": future_closing(),
         },
     )
 

@@ -1,7 +1,7 @@
-import { useState } from 'react';
-import { Building2, LogOut, ChevronDown } from 'lucide-react';
-import { DEMO_USER_ID } from './api';
-import { clearCurrentUserId } from './sesion';
+import { useCallback, useEffect, useState } from 'react';
+import { Building2, LogOut, ChevronDown, CheckCircle2, AlertCircle, X } from 'lucide-react';
+import { apiGet, setUnauthorizedHandler } from './api';
+import { getToken, leerSesion, limpiarSesion, msHastaExpirar } from './sesion';
 import Auth from './pantallas/0Auth';
 import Descubrir from './pantallas/1Descubrir';
 import CrearComunidad from './pantallas/2CrearComunidad';
@@ -9,61 +9,97 @@ import Comunidad from './pantallas/3Comunidad';
 import Orden from './pantallas/4Orden';
 import Compra from './pantallas/5Compra';
 
-const COMUNIDAD_EJEMPLO = {
-  id: 'demo-comunidad-1',
-  name: 'Edificio Pedro de Valdivia',
-  location: 'Concepción',
-  invite_code: 'CONCE-482',
-  description: 'Compra colectiva de abarrotes y artículos de hogar para residentes.',
+const MENSAJE_SESION_EXPIRADA = 'Tu sesión expiró. Inicia sesión nuevamente.';
+const MAX_TIMEOUT = 2 ** 31 - 1;
+
+// Resultado del pago que el gateway deja en la URL al volver de Webpay: /?pago=<resultado>&pedido=<id>.
+const AVISOS_PAGO = {
+  aprobado: { ok: true, texto: '¡Pago aprobado! Tu participación quedó pagada.' },
+  rechazado: { ok: false, texto: 'El pago fue rechazado por el medio de pago. Puedes intentarlo de nuevo mientras tus unidades sigan apartadas.' },
+  cancelado: { ok: false, texto: 'Cancelaste el pago en Webpay. Tus unidades siguen apartadas por unos minutos si quieres reintentar.' },
+  expirado: { ok: false, texto: 'Se agotó el tiempo para pagar. Revisa el estado de tu participación e inténtalo de nuevo.' },
+  error: { ok: false, texto: 'No pudimos confirmar el pago. Revisa el estado de tu participación antes de volver a pagar.' },
 };
 
-const PEDIDO_EJEMPLO = {
-  id: 'demo-pedido-1',
-  title: 'Despensa Mensual Mayorista',
-  status: 'OPEN',
-  goal_amount: 20,
-  unit: 'UNIT',
-  items: [],
-};
-
-function leerUsuarioGuardado() {
-  try {
-    return JSON.parse(localStorage.getItem('comunida_user') || 'null');
-  } catch {
-    return null;
-  }
+function leerRetornoPago() {
+  const params = new URLSearchParams(window.location.search);
+  const pago = params.get('pago');
+  if (!AVISOS_PAGO[pago]) return null;
+  return { pago, pedido: params.get('pedido') };
 }
 
 export default function App() {
-  const [usuario, setUsuario] = useState(leerUsuarioGuardado);
+  const [usuario, setUsuario] = useState(() => leerSesion()?.user ?? null);
+  const [avisoLogin, setAvisoLogin] = useState('');
   const [pantalla, setPantalla] = useState('descubrir');
   const [menuPerfilAbierto, setMenuPerfilAbierto] = useState(false);
 
   const [comunidadActiva, setComunidadActiva] = useState(null);
   const [pedidoActivo, setPedidoActivo] = useState(null);
 
-  function manejarAutenticado(datosUsuario) {
-    localStorage.setItem('comunida_user', JSON.stringify(datosUsuario));
-    setUsuario(datosUsuario);
-    setPantalla('descubrir');
-  }
+  const [retornoPago] = useState(leerRetornoPago);
+  const [avisoPago, setAvisoPago] = useState(() => (retornoPago ? AVISOS_PAGO[retornoPago.pago] : null));
 
-  function manejarCerrarSesion() {
-    clearCurrentUserId();
-    localStorage.removeItem('comunida_user');
+  // La URL de retorno de Webpay se limpia de inmediato: el estado real se consulta a la API, no al parámetro.
+  useEffect(() => {
+    if (window.location.search) window.history.replaceState(null, '', window.location.pathname);
+  }, []);
+
+  const cerrarSesion = useCallback((motivo = '') => {
+    limpiarSesion();
     setUsuario(null);
+    setAvisoLogin(motivo);
+    setAvisoPago(null);
     setMenuPerfilAbierto(false);
     setComunidadActiva(null);
     setPedidoActivo(null);
     setPantalla('descubrir');
+  }, []);
+
+  // Un 401 de la API (token vencido o inválido) lleva al login.
+  useEffect(() => {
+    setUnauthorizedHandler(() => cerrarSesion(MENSAJE_SESION_EXPIRADA));
+    return () => setUnauthorizedHandler(null);
+  }, [cerrarSesion]);
+
+  // El token dura 30 minutos y no se renueva: se cierra la sesión justo cuando vence.
+  useEffect(() => {
+    if (!usuario) return undefined;
+    const restante = msHastaExpirar(getToken());
+    if (!Number.isFinite(restante)) return undefined;
+    const temporizador = setTimeout(() => cerrarSesion(MENSAJE_SESION_EXPIRADA), Math.min(restante, MAX_TIMEOUT));
+    return () => clearTimeout(temporizador);
+  }, [usuario, cerrarSesion]);
+
+  // Al volver de Webpay se abre directamente el pedido que se pagó.
+  useEffect(() => {
+    if (!usuario || !retornoPago?.pedido) return undefined;
+    let activo = true;
+    (async () => {
+      try {
+        const pedido = await apiGet(`/orders/${retornoPago.pedido}`);
+        const comunidad = await apiGet(`/communities/${pedido.community_id}`);
+        if (!activo) return;
+        setComunidadActiva(comunidad);
+        setPedidoActivo(pedido);
+        setPantalla('compra');
+      } catch {
+        // Si no se puede abrir el pedido, la persona se queda en el inicio con el aviso del pago.
+      }
+    })();
+    return () => {
+      activo = false;
+    };
+  }, [usuario, retornoPago]);
+
+  function manejarAutenticado(datosUsuario) {
+    setUsuario(datosUsuario);
+    setAvisoLogin('');
+    setPantalla('descubrir');
   }
 
   if (!usuario) {
-    return (
-      <>
-        <Auth onAutenticado={manejarAutenticado} />
-      </>
-    );
+    return <Auth onAutenticado={manejarAutenticado} aviso={avisoLogin} />;
   }
 
   const iniciales = (usuario.nombre || usuario.email || 'US')
@@ -146,7 +182,7 @@ export default function App() {
 
                 <button
                   type="button"
-                  onClick={manejarCerrarSesion}
+                  onClick={() => cerrarSesion()}
                   className="w-full px-4 py-2.5 text-left text-xs text-red-600 hover:bg-red-50 flex items-center gap-2.5 font-medium transition-colors cursor-pointer"
                 >
                   <LogOut className="w-4 h-4" />
@@ -159,8 +195,25 @@ export default function App() {
       </header>
 
       <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+        {avisoPago && (
+          <div
+            role="status"
+            className={`mb-6 flex items-start gap-3 rounded-2xl border p-4 text-sm ${
+              avisoPago.ok ? 'bg-green-50 border-green-200 text-green-900' : 'bg-amber-50 border-amber-200 text-amber-900'
+            }`}
+          >
+            {avisoPago.ok ? <CheckCircle2 className="w-5 h-5 shrink-0 text-green-600" /> : <AlertCircle className="w-5 h-5 shrink-0 text-amber-600" />}
+            <p className="flex-1">{avisoPago.texto}</p>
+            <button type="button" onClick={() => setAvisoPago(null)} title="Cerrar aviso" className="p-1 rounded-full hover:bg-black/5 cursor-pointer">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
         {pantalla === 'descubrir' && (
           <Descubrir
+            usuario={usuario}
+            onCrearComunidad={() => setPantalla('crear-comunidad')}
             onVerComunidad={(comunidad) => {
               setComunidadActiva(comunidad);
               setPantalla('comunidad');

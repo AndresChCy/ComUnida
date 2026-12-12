@@ -67,6 +67,8 @@ solo donde hay restricción única (participación) y responde 409.
 
 `OrderCreate.items` permite enviar hasta 50 líneas `{product_id, goal_amount, unit}`.
 
+Cada línea puede indicar `lot_offer_id`: el lote de Suppliers elegido como **meta prefijada**. Con él, `goal_amount` debe ser exactamente lo que trae ese lote (`quantity` × contenido, en la unidad de la línea) y el precio por unidad se calcula con ese lote (aunque no sea el más barato por unidad). Sin él, se mantiene el comportamiento anterior: meta libre y oferta de menor precio por unidad. Errores: lote inexistente para el producto → 404; meta distinta del lote o lote no cobrable en CLP → 422.
+
 `ParticipantCreate.items` permite enviar `{product_id, quantity}` para uno o más productos del pedido. La API verifica que cada referencia pertenezca al pedido y que la suma de cantidades ACTIVE no supere la meta de esa línea. La respuesta expone esas cantidades en `item_quantities`. Los campos agregados `goal_amount`, `unit` y `quantity` se mantienen para compatibilidad con pedidos anteriores de una sola línea.
 
 
@@ -191,6 +193,7 @@ cerrados. Valide ambas con su asesor legal y con negocio.
    o `closing_at` vencida. El estado no cambia solo al vencer la fecha; la
    fecha se evalúa en cada operación.
 5. **Meta:** en pedidos legados, la suma de `quantity` de los participantes `ACTIVE` nunca supera `goal_amount`. En pedidos con líneas, la suma de `item_quantities.quantity` por `product_id` nunca supera la meta de esa línea. Se puede igualar. Los `WITHDRAWN` no cuentan. La comprobación se hace con el pedido bloqueado, así que es segura ante peticiones simultáneas.
+   **Cierre automático:** un pedido `OPEN` pasa solo a `CLOSED` cuando la meta de **cada** línea está completa y **todas** las participaciones que ocupan unidades están pagadas (`CAPTURED`). Se evalúa al registrar un pago aprobado. Con la meta llena nadie más puede sumarse, pero el pedido sigue `OPEN` mientras quede un pago pendiente; quien aún no pagó puede retirarse (y entonces la meta deja de estar completa).
 6. Transiciones de estado: `OPEN → CLOSED | CANCELLED`, `CLOSED → COMPLETED | CANCELLED`;
    `COMPLETED` y `CANCELLED` son finales. Las cambia el creador del pedido o un
    ADMIN de la comunidad.
