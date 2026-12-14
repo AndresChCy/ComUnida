@@ -2,6 +2,11 @@ name: CI
 
 # Se ejecuta en cada Pull Request hacia main y en cada push a main.
 # Para IMPEDIR el merge cuando falle, activa la protección de rama (ver README).
+#
+# Jobs:
+#   - lint, tests, postgres, docker -> Community Shopping (más detalle en su README)
+#   - services                      -> pruebas de Gateway, Payments y Suppliers
+#   - users                         -> pruebas de Users
 on:
   pull_request:
     branches: [main]
@@ -17,6 +22,8 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Carpeta de trabajo por defecto: la de Community Shopping. Los jobs `services` y `users`
+# la sobrescriben con la de su propio servicio.
 defaults:
   run:
     working-directory: backend/services/community_shopping
@@ -122,3 +129,59 @@ jobs:
 
       - name: Build image
         run: docker build -t community-shopping:ci .
+
+  # ---------------------------------------------------------------------------------------
+  # Resto de servicios. Igual que en local (ver "Pruebas" en el README): SQLite en memoria,
+  # sin base de datos externa. Python 3.12, la misma versión que usan sus imágenes Docker.
+  # ---------------------------------------------------------------------------------------
+  services:
+    name: Tests (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false        # un servicio roto no oculta el resultado de los demás
+      matrix:
+        service: [gateway, payments, suppliers]
+    defaults:
+      run:
+        working-directory: backend/services/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/services/${{ matrix.service }}/requirements*.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      # Suppliers genera el código gRPC desde el .proto la primera vez (lo hace su conftest).
+      - name: Run tests
+        run: python -m pytest -ra
+
+  users:
+    name: Tests (users)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20       # la suite tarda unos minutos
+    defaults:
+      run:
+        working-directory: backend/services/users
+    steps:
+      - uses: actions/checkout@v6
+
+      # Users exige Python >= 3.12 (pyproject.toml).
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/services/users/pyproject.toml
+
+      - name: Install dependencies
+        run: pip install -e ".[dev]"
+
+      # SQLite (archivo temporal). Las pruebas de concurrencia que requieren PostgreSQL
+      # se omiten automáticamente.
+      - name: Run tests
+        run: python -m pytest -ra

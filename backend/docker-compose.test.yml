@@ -1,0 +1,86 @@
+# Pruebas de los microservicios DENTRO de Docker: no hace falta instalar Python ni dependencias.
+# Usan SQLite en memoria (igual que en local), así que no levantan bases de datos ni necesitan
+# `.env` ni `secrets/`.
+#
+# Desde esta carpeta (backend/):
+#   ./scripts/test.sh                          # todos, uno tras otro, con resumen final
+#   ./scripts/test.sh gateway users            # solo algunos
+#   docker compose -f docker-compose.test.yml run --rm gateway              # uno solo
+#   docker compose -f docker-compose.test.yml run --rm suppliers python -m pytest -x -k parity
+#                                                                           # con tus propios argumentos
+#
+# Servicios: gateway | community | payments | suppliers | users
+#
+# El código se MONTA (no se copia a la imagen): editas, vuelves a correr y listo. Se monta toda
+# ./services para que también corran las pruebas que comparan un servicio con otro (p. ej.
+# Community vs Users/Suppliers), igual que en el CI.
+#
+# Nombre de proyecto propio: no se mezcla con el entorno de desarrollo (`comunida`).
+name: comunida-tests
+
+x-test: &test
+  restart: "no"
+  # En Linux, el script pasa tu UID/GID para que lo que escriban las pruebas en el árbol montado
+  # (p. ej. el código gRPC generado en app/proto) no quede como propiedad de root.
+  user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+  environment:
+    HOME: /tmp
+    PYTHONDONTWRITEBYTECODE: "1"
+    PYTEST_ADDOPTS: "-p no:cacheprovider"
+  volumes:
+    - ./services:/services
+
+services:
+  gateway:
+    <<: *test
+    build:
+      context: ./services/gateway
+      dockerfile: ../../Dockerfile.test
+      target: requirements
+    working_dir: /services/gateway
+    command: ["python", "-m", "pytest", "-ra"]
+
+  community:
+    <<: *test
+    build:
+      context: ./services/community_shopping
+      dockerfile: ../../Dockerfile.test
+      target: requirements
+    working_dir: /services/community_shopping
+    # Mismos argumentos que el CI: falla si la cobertura de `communities` baja del 95 %.
+    command:
+      - python
+      - -m
+      - pytest
+      - -ra
+      - --cov=app.modules.communities
+      - --cov-report=term-missing
+      - --cov-fail-under=95
+
+  payments:
+    <<: *test
+    build:
+      context: ./services/payments
+      dockerfile: ../../Dockerfile.test
+      target: requirements
+    working_dir: /services/payments
+    command: ["python", "-m", "pytest", "-ra"]
+
+  suppliers:
+    <<: *test
+    build:
+      context: ./services/suppliers
+      dockerfile: ../../Dockerfile.test
+      target: requirements
+    working_dir: /services/suppliers
+    command: ["python", "-m", "pytest", "-ra"]
+
+  users:
+    <<: *test
+    build:
+      context: ./services/users
+      dockerfile: ../../Dockerfile.test
+      target: pyproject
+    working_dir: /services/users
+    # La suite de Users tarda unos minutos.
+    command: ["python", "-m", "pytest", "-ra"]

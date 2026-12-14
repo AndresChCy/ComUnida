@@ -8,9 +8,11 @@ interfaz, esta prueba lo detecta.
 """
 
 import asyncio
+import json
 import re
 
 
+from app.shared.database import Base
 from app.shared.exceptions import ExternalServiceError
 from tests.conftest import API, Aborted, FakeContext
 
@@ -33,10 +35,37 @@ GRPC_KINDS = {"UNAUTHENTICATED": "unauthenticated", "PERMISSION_DENIED": "forbid
 
 
 class Normalizer:
-    """Sustituye ids por marcadores estables (#1, #2...) en orden de aparición."""
+    """Sustituye ids por marcadores estables (#1, #2...) en orden de aparición.
+
+    Las listas de objetos se ordenan ANTES de numerar: los ids reales son UUID aleatorios y el
+    servicio no garantiza el orden entre filas "iguales" (dos productos con el mismo nombre, los
+    renglones de una solicitud...), así que REST y gRPC podrían devolverlas en otro orden y
+    numerarlas distinto. Ordenar después de numerar no sirve (sería circular).
+    """
 
     def __init__(self):
         self.ids = {}
+
+    def _stable_key(self, item):
+        """Clave de orden independiente de los UUID nuevos: usa el marcador de los ya vistos
+        (recursos creados antes en el escenario), `?` para los aún no vistos y oculta las fechas."""
+
+        def mark(value, key=""):
+            if isinstance(value, dict):
+                return {k: mark(v, k) for k, v in value.items()}
+
+            if isinstance(value, list):
+                return [mark(v) for v in value]
+
+            if key.endswith("_at"):
+                return "<fecha>" if value else None
+
+            if isinstance(value, str) and UUID_RE.match(value):
+                return self.ids.get(value, "?")
+
+            return value
+
+        return json.dumps(mark(item), sort_keys=True, default=str)
 
     def __call__(self, value):
         if isinstance(value, dict):
@@ -55,6 +84,9 @@ class Normalizer:
             return cleaned
 
         if isinstance(value, list):
+            if value and all(isinstance(item, dict) for item in value):
+                value = sorted(value, key=self._stable_key)
+
             return [self(item) for item in value]
 
         if isinstance(value, str) and UUID_RE.match(value):
@@ -338,8 +370,14 @@ def normalized_email(message):
     }
 
 
-def test_rest_and_grpc_produce_identical_results(client, admin, servicers, pb, notifier):
+def test_rest_and_grpc_produce_identical_results(client, admin, servicers, pb, notifier, engine):
     rest_log = run_scenario(RestAdapter(client, admin), notifier)
+
+    # Cada interfaz parte de una base de datos vacía: si no, la segunda corrida lista también
+    # los proveedores y productos que creó la primera.
+    Base.metadata.drop_all(engine)
+    Base.metadata.create_all(engine)
+
     grpc_log = run_scenario(GrpcAdapter(servicers, pb), notifier)
 
     assert len(rest_log) == len(grpc_log)

@@ -97,8 +97,6 @@ Primer administrador y oficial de protección de datos: las instrucciones se imp
 
 Flujo de ejemplo: `register` → `login` → `GET /api/v1/catalog` → crear pedido con ids reales → cerrarlo → `POST /orders/{id}/purchase-requests` → `.../send` (revise Mailpit).
 
-> **Compose no se pudo ejecutar al preparar este trabajo** (sin Docker en el entorno). Se validó el YAML y se probaron por separado las suites de Community, Payments y del gateway. **Pruebe `docker compose up` antes de depender de él.**
-
 ## Cada servicio por separado
 
 * **Users:** `services/users` (tiene su compose). **Suppliers:** `services/suppliers` (compose propio con Mailpit). **Payments:** `services/payments` (compose propio; ver su README).
